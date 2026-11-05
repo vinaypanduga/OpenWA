@@ -196,7 +196,102 @@ Status: `201 Created`
 `201` means the message was accepted by the connected WhatsApp client. It does not itself confirm
 delivery or reading by every recipient.
 
-## 3. Send a video message
+## 3. Send an image message
+
+This endpoint sends an image to an individual WhatsApp number or group. Supply either a public
+`url` or Base64 image data, but not both. Use `caption` to send text together with the image.
+
+**Method:** `POST`
+
+**Production URL:**
+
+```text
+https://mcp.chimple.net/openwa/api/sessions/SESSION_ID/messages/send-image
+```
+
+### Required parameters
+
+| Parameter         | Location | Type   | Required | Description                                                     |
+| ----------------- | -------- | ------ | -------- | --------------------------------------------------------------- |
+| `X-API-Key`       | Header   | String | Yes      | Active operator API key.                                        |
+| `SESSION_ID`      | Path     | UUID   | Yes      | Active WhatsApp session ID.                                     |
+| `chatId`          | Body     | String | Yes      | Group ID ending in `@g.us`, or individual ID ending in `@c.us`. |
+| `url` or `base64` | Body     | String | Yes      | Public image URL, or Base64-encoded image content.              |
+
+Optional body parameters are `caption` (text sent with the image), `mimetype` (required when using
+Base64, for example `image/jpeg`), `filename`, `mentions`, and `quotedMessageId`.
+
+### cURL example using a public URL
+
+```bash
+curl -X POST 'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-eaeac756883a/messages/send-image' \
+  -H 'X-API-Key: YOUR_API_KEY' \
+  -H 'Content-Type: application/json; charset=utf-8' \
+  --data-raw '{
+    "chatId": "120363406850971874@g.us",
+    "url": "https://example.com/image.jpg",
+    "caption": "Image update"
+  }'
+```
+
+The image URL must be reachable by the AWS server and must return an image content type. The send
+uses the same per-session FIFO queue and 2–10 second jitter as the other message APIs.
+
+## 4. Automatically send an image or video
+
+Use this endpoint when the caller has a public URL but does not know whether it contains an image
+or a video. The server inspects the response MIME type (with a file-signature fallback), then uses
+the normal image or video sender. Google Drive `/file/d/<id>/view` sharing links are converted to
+the Drive download endpoint automatically.
+
+**Method:** `POST`
+
+**Production URL:**
+
+```text
+https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-eaeac756883a/messages/send-media
+```
+
+### Required parameters
+
+| Parameter         | Location  | Type         | Required | Description                                                   |
+| ----------------- | --------- | ------------ | -------- | ------------------------------------------------------------- |
+| `X-API-Key`       | Header    | String       | Yes      | Active operator API key.                                      |
+| `chatId`          | JSON body | String       | Yes      | Destination group or individual WhatsApp ID.                  |
+| `url`             | JSON body | String       | Yes      | Public direct URL or Google Drive file sharing URL.           |
+| `caption`         | JSON body | String       | No       | Text shown with the image or video, maximum 1,024 characters. |
+| `mentions`        | JSON body | String array | No       | Participants mentioned in the caption.                        |
+| `quotedMessageId` | JSON body | String       | No       | Message ID to quote.                                          |
+
+### Request body
+
+```json
+{
+  "chatId": "120363406850971874@g.us",
+  "url": "https://drive.google.com/file/d/FILE_ID/view?usp=sharing",
+  "caption": "Chimple learning material"
+}
+```
+
+### cURL example
+
+```bash
+curl -X POST \
+  'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-eaeac756883a/messages/send-media' \
+  -H 'X-API-Key: YOUR_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "chatId": "120363406850971874@g.us",
+    "url": "https://drive.google.com/file/d/FILE_ID/view?usp=sharing",
+    "caption": "Chimple learning material"
+  }'
+```
+
+The Drive file must be shared as **Anyone with the link**. The endpoint returns `400` when the URL
+is inaccessible or contains neither an image nor a video. Detected messages use the same analytics,
+per-session FIFO queue, and 2–10 second jitter as the dedicated image and video endpoints.
+
+## 5. Send a video message
 
 **Method:** `POST`
 
@@ -235,7 +330,7 @@ Success returns `201 Created` with `messageId` and `timestamp`.
 
 The `caption` field is the text message displayed with the video.
 
-## 4. Send a voice message
+## 6. Send a voice message
 
 **Method:** `POST`
 
@@ -304,7 +399,7 @@ API request, use the bulk endpoint and place an `audio` item followed by a `text
 }
 ```
 
-## 5. Send a file or document
+## 7. Send a file or document
 
 **Method:** `POST`
 
@@ -345,7 +440,7 @@ curl -X POST 'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6
 
 Success returns `201 Created` with `messageId` and `timestamp`.
 
-## 6. Send a poll message
+## 8. Send a poll message
 
 This endpoint sends a native WhatsApp poll to a group or individual chat. It uses the same
 per-session FIFO queue as the other send APIs, so simultaneous calls for the same session are sent
@@ -396,7 +491,7 @@ For a poll where participants can choose more than one answer, send
 Success returns `201 Created` with `messageId` and `timestamp`. The poll send is included in message
 analytics as an outgoing message of type `poll`.
 
-## 7. Get all groups
+## 9. Get all groups
 
 **Method:** `GET`
 
@@ -438,7 +533,7 @@ Status: `200 OK`
 If more than 1,000 groups exist, request the next page with `offset=1000`, then `offset=2000`, until
 the response contains fewer than `limit` records.
 
-## 8. Get group data by group ID
+## 10. Get group data by group ID
 
 **Method:** `GET`
 
@@ -465,7 +560,7 @@ curl 'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-eaeac7
 The response includes the group ID, name, description, owner, participants, creation time, and group
 settings when WhatsApp makes those fields available.
 
-## 9. Get group data from an invite link
+## 11. Get group data from an invite link
 
 This endpoint previews information exposed by an invite without joining the group.
 
@@ -497,7 +592,7 @@ curl --get 'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-
 The successful response includes at least `id` and `name`. It may also include `description`,
 `owner`, `createdAt`, and `participantCount` when WhatsApp discloses them.
 
-## 10. Get analytics for multiple groups
+## 12. Get analytics for multiple groups
 
 **Method:** `POST`
 
@@ -543,7 +638,7 @@ The response includes:
 The result is restricted to the session UUID in the URL. A session-scoped API key cannot use this
 endpoint to read analytics from another login's WhatsApp session.
 
-## 11. Send messages to multiple groups with jitter
+## 13. Send messages to multiple groups with jitter
 
 The bulk API accepts up to 100 messages per request and starts asynchronous processing. Messages for
 the same WhatsApp session are processed sequentially, with random pacing between sends.
@@ -629,7 +724,7 @@ curl 'https://mcp.chimple.net/openwa/api/sessions/57c032a1-a20d-4849-aa6a-eaeac7
   -H 'X-API-Key: YOUR_API_KEY'
 ```
 
-## 12. Check multiple numbers on WhatsApp
+## 14. Check multiple numbers on WhatsApp
 
 This read-only endpoint checks up to 100 phone numbers in one HTTP request. The server removes a
 leading `+`, checks duplicate numbers once, and preserves first-seen order. WhatsApp lookups run

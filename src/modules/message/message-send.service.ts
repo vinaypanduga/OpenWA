@@ -4,7 +4,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryDeepPartialEntity } from 'typeorm';
 import { SessionService } from '../session/session.service';
 import { EngineRegistry } from '../../engine/engine-registry.service';
-import { SendTextMessageDto, SendMediaMessageDto, SendAudioMessageDto, MessageResponseDto } from './dto';
+import {
+  SendTextMessageDto,
+  SendMediaMessageDto,
+  SendAutoMediaMessageDto,
+  SendAudioMessageDto,
+  MessageResponseDto,
+} from './dto';
 import { SendTemplateMessageDto } from './dto/send-template.dto';
 import { assertBase64WithinMediaCap, stripBase64DataUri } from './media-cap.util';
 import { MediaInput, IWhatsAppEngine, MessageResult } from '../../engine/interfaces/whatsapp-engine.interface';
@@ -18,6 +24,7 @@ import { SsrfBlockedError, SSRF_BLOCKED_CLIENT_MESSAGE } from '../../common/secu
 import { resolveFeatureFlags } from '../../config/feature-flags';
 import { isUniqueViolation } from '../../common/utils/db-errors';
 import { ChatMediaArchiveService } from '../chat-media/chat-media-archive.service';
+import { probeRemoteVisualMediaKind } from '../../common/media/load-remote-media';
 
 /** Default cap on a rendered template's final text; overridable via TEMPLATE_RENDER_MAX_CHARS. */
 export const DEFAULT_TEMPLATE_RENDER_MAX_CHARS = 64 * 1024;
@@ -266,6 +273,25 @@ export class MessageSendService {
       return this.failSend(sessionId, 'image', message, finalDto, error);
     }
     return this.persistSentState(message, result);
+  }
+
+  async sendMedia(sessionId: string, dto: SendAutoMediaMessageDto): Promise<MessageResponseDto> {
+    let kind: 'image' | 'video';
+    try {
+      kind = await probeRemoteVisualMediaKind(dto.url);
+    } catch (error) {
+      if (error instanceof SsrfBlockedError) throw this.toClientFacingError(error);
+      throw new BadRequestException(error instanceof Error ? error.message : 'Unable to inspect the media URL');
+    }
+
+    const mediaDto: SendMediaMessageDto = {
+      chatId: dto.chatId,
+      url: dto.url,
+      caption: dto.caption,
+      mentions: dto.mentions,
+      quotedMessageId: dto.quotedMessageId,
+    };
+    return kind === 'image' ? this.sendImage(sessionId, mediaDto) : this.sendVideo(sessionId, mediaDto);
   }
 
   async sendVideo(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {

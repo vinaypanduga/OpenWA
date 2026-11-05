@@ -121,6 +121,8 @@ test('the integration page exposes only the requested APIs in product order', ()
       'Check whether session is active',
       'Check multiple WhatsApp numbers',
       'Send text message',
+      'Send image message',
+      'Send image or video automatically',
       'Send video message',
       'Send voice message',
       'Send file/document',

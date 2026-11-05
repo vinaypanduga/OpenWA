@@ -85,3 +85,47 @@ export async function loadRemoteMediaBuffer(url: string): Promise<{ data: Buffer
     return { data: Buffer.concat(chunks), mimetype };
   });
 }
+
+export type RemoteVisualMediaKind = 'image' | 'video';
+
+/**
+ * Inspect enough of a remote file to decide whether WhatsApp should receive it as an image or a
+ * video. The response body is not retained: `withSafeFetch` cancels the unread remainder after this
+ * callback, and the actual sender downloads the URL through the same guarded path. MIME is the
+ * primary signal; a small signature fallback covers Drive/CDN downloads served as octet-stream.
+ */
+export async function probeRemoteVisualMediaKind(url: string): Promise<RemoteVisualMediaKind> {
+  const timeoutMs = positiveIntFromEnv('MEDIA_DOWNLOAD_TIMEOUT_MS', DEFAULT_MEDIA_TIMEOUT_MS);
+  const mediaUrl = normalizeRemoteMediaUrl(url);
+
+  return withSafeFetch(mediaUrl, { signal: AbortSignal.timeout(timeoutMs) }, async response => {
+    if (!response.ok) {
+      throw new Error(`Media fetch failed with status ${response.status}`);
+    }
+
+    const mimetype = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+    if (mimetype.startsWith('image/')) return 'image';
+    if (mimetype.startsWith('video/')) return 'video';
+
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Media response has no body');
+    const { value } = (await reader.read()) as { value?: Uint8Array };
+    const bytes = value ? Buffer.from(value.subarray(0, 32)) : Buffer.alloc(0);
+
+    const isImage =
+      (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ||
+      bytes.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      bytes.subarray(0, 6).toString('ascii') === 'GIF89a' ||
+      (bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') ||
+      bytes.subarray(0, 2).toString('ascii') === 'BM';
+    if (isImage) return 'image';
+
+    const isVideo =
+      bytes.subarray(4, 8).toString('ascii') === 'ftyp' ||
+      bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    if (isVideo) return 'video';
+
+    throw new Error(`Unsupported media type '${mimetype || 'unknown'}'. Only image and video URLs are supported.`);
+  });
+}

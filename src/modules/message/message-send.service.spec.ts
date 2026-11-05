@@ -12,6 +12,7 @@ import { TemplateService } from '../template/template.service';
 import { Template } from '../template/entities/template.entity';
 import { SsrfBlockedError } from '../../common/security/ssrf-guard';
 import { SendPacingService } from './send-pacing.service';
+import * as remoteMedia from '../../common/media/load-remote-media';
 
 /** Pacing is off by default in these tests; the governor's own spec covers its behaviour. */
 const inertPacing = (): SendPacingService =>
@@ -56,8 +57,46 @@ describe('MessageSendService', () => {
     process.env.SIMULATE_TYPING = 'false';
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     delete process.env.SIMULATE_TYPING;
     delete process.env.SIMULATE_TYPING_MAX_MS;
+  });
+
+  describe('sendMedia', () => {
+    it('detects an image URL and reuses the normal queued image sender', async () => {
+      jest.spyOn(remoteMedia, 'probeRemoteVisualMediaKind').mockResolvedValue('image');
+
+      const result = await service.sendMedia('sess-1', {
+        chatId: '120@g.us',
+        url: 'https://drive.google.com/file/d/image/view?usp=sharing',
+        caption: 'Photo',
+      });
+
+      expect(result.messageId).toBe(mockEngineResult.id);
+      expect(mockEngine.sendImageMessage).toHaveBeenCalledTimes(1);
+      expect(mockEngine.sendVideoMessage).not.toHaveBeenCalled();
+      expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'image', body: 'Photo' }));
+    });
+
+    it('detects a video URL and reuses the normal queued video sender', async () => {
+      jest.spyOn(remoteMedia, 'probeRemoteVisualMediaKind').mockResolvedValue('video');
+
+      await service.sendMedia('sess-1', { chatId: '120@g.us', url: 'https://example.com/lesson' });
+
+      expect(mockEngine.sendVideoMessage).toHaveBeenCalledTimes(1);
+      expect(mockEngine.sendImageMessage).not.toHaveBeenCalled();
+      expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'video' }));
+    });
+
+    it('returns a client error when the URL is not an image or video', async () => {
+      jest.spyOn(remoteMedia, 'probeRemoteVisualMediaKind').mockRejectedValue(new Error('Unsupported media type'));
+
+      await expect(
+        service.sendMedia('sess-1', { chatId: '120@g.us', url: 'https://example.com/file.pdf' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockEngine.sendImageMessage).not.toHaveBeenCalled();
+      expect(mockEngine.sendVideoMessage).not.toHaveBeenCalled();
+    });
   });
 
   beforeEach(async () => {

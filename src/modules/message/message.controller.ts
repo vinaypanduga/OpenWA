@@ -6,10 +6,12 @@ import { BulkMessageService } from './bulk-message.service';
 import {
   SendTextMessageDto,
   SendMediaMessageDto,
+  SendAutoMediaMessageDto,
   SendAudioMessageDto,
   MessageResponseDto,
   SEND_TEXT_BODY_EXAMPLES,
   SEND_IMAGE_BODY_EXAMPLES,
+  SEND_AUTO_MEDIA_BODY_EXAMPLES,
   SEND_VIDEO_BODY_EXAMPLES,
   SEND_AUDIO_BODY_EXAMPLES,
   SEND_DOCUMENT_BODY_EXAMPLES,
@@ -164,6 +166,22 @@ export class MessageController {
     @Body() dto: SendMediaMessageDto,
   ): Promise<MessageResponseDto> {
     return this.messageService.sendImage(sessionId, dto);
+  }
+
+  @Post('send-media')
+  @RequireRole(ApiKeyRole.OPERATOR)
+  @ApiOperation({ summary: 'Detect a remote image or video and send it using the correct message type' })
+  @ApiParam({ name: 'sessionId', description: 'Session ID' })
+  @ApiBody({ type: SendAutoMediaMessageDto, examples: SEND_AUTO_MEDIA_BODY_EXAMPLES })
+  @ApiResponse({ status: 201, description: 'Image or video sent', type: MessageResponseDto })
+  @ApiResponse({ status: 400, description: 'Unsupported, inaccessible, or unsafe media URL' })
+  @ApiResponse({ status: 409, description: ENGINE_NOT_READY_409 })
+  @ApiResponse({ status: 501, description: CHANNEL_MEDIA_501 })
+  async sendMedia(
+    @Param('sessionId') sessionId: string,
+    @Body() dto: SendAutoMediaMessageDto,
+  ): Promise<MessageResponseDto> {
+    return this.messageService.sendMedia(sessionId, dto);
   }
 
   @Post('send-video')

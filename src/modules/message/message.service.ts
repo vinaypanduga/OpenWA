@@ -3,7 +3,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { MessageProjector } from '../session/message-projector.service';
-import { SendTextMessageDto, SendMediaMessageDto, SendAudioMessageDto, MessageResponseDto } from './dto';
+import {
+  SendTextMessageDto,
+  SendMediaMessageDto,
+  SendAutoMediaMessageDto,
+  SendAudioMessageDto,
+  MessageResponseDto,
+} from './dto';
 import { SendTemplateMessageDto } from './dto/send-template.dto';
 import { ReplyMessageDto } from './dto/message-actions.dto';
 import { Message, MessageDirection } from './entities/message.entity';
@@ -151,6 +157,10 @@ export class MessageService implements PluginMessagePort {
 
   sendImage(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {
     return this.sender.sendImage(sessionId, dto);
+  }
+
+  sendMedia(sessionId: string, dto: SendAutoMediaMessageDto): Promise<MessageResponseDto> {
+    return this.sender.sendMedia(sessionId, dto);
   }
 
   sendVideo(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {

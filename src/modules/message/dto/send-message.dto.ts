@@ -250,6 +250,54 @@ export class SendMediaMessageDto {
   quotedMessageId?: string;
 }
 
+/** URL-only media request whose image/video type is detected by the server. */
+export class SendAutoMediaMessageDto {
+  @ApiProperty({ description: 'Destination WhatsApp chat ID', example: '120363000000000000@g.us' })
+  @IsString()
+  @IsNotEmpty()
+  chatId!: string;
+
+  @ApiProperty({
+    description:
+      'Public image or video URL. Google Drive /file/d/<id>/view sharing links are converted to their download URL.',
+    example: 'https://drive.google.com/file/d/FILE_ID/view?usp=sharing',
+  })
+  @IsUrl()
+  url!: string;
+
+  @ApiPropertyOptional({ description: 'Text displayed with the image or video', maxLength: 1024 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1024)
+  caption?: string;
+
+  @ApiPropertyOptional({ description: MENTIONS_DESCRIPTION, example: ['628123456789@c.us'], type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MENTIONS_MAX)
+  @IsString({ each: true })
+  @MaxLength(MENTION_WID_MAX_LENGTH, { each: true })
+  @Validate(IsMentionWidConstraint, { each: true })
+  mentions?: string[];
+
+  @ApiPropertyOptional({ description: QUOTED_MESSAGE_ID_DESCRIPTION, example: QUOTED_MESSAGE_ID_EXAMPLE })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  quotedMessageId?: string;
+}
+
+export const SEND_AUTO_MEDIA_BODY_EXAMPLES = {
+  googleDrive: {
+    summary: 'Detect and send an image or video from Google Drive',
+    value: {
+      chatId: '120363000000000000@g.us',
+      url: 'https://drive.google.com/file/d/FILE_ID/view?usp=sharing',
+      caption: 'Chimple learning material',
+    },
+  },
+};
+
 /**
  * Request-body examples for the media send routes, applied with `@ApiBody` on the controller.
  *

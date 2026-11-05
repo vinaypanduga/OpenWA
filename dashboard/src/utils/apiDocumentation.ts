@@ -5,6 +5,8 @@ const INTEGRATION_OPERATIONS = [
   ['SessionController_findOne', 'Check whether session is active'],
   ['ContactController_checkNumbers', 'Check multiple WhatsApp numbers'],
   ['MessageController_sendText', 'Send text message'],
+  ['MessageController_sendImage', 'Send image message'],
+  ['MessageController_sendMedia', 'Send image or video automatically'],
   ['MessageController_sendVideo', 'Send video message'],
   ['MessageController_sendAudio', 'Send voice message'],
   ['MessageController_sendDocument', 'Send file/document'],

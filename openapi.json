@@ -2528,6 +2528,67 @@
         ]
       }
     },
+    "/api/sessions/{sessionId}/messages/send-media": {
+      "post": {
+        "operationId": "MessageController_sendMedia",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "description": "Session ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendAutoMediaMessageDto"
+              },
+              "examples": {
+                "googleDrive": {
+                  "summary": "Detect and send an image or video from Google Drive",
+                  "value": {
+                    "chatId": "120363000000000000@g.us",
+                    "url": "https://drive.google.com/file/d/FILE_ID/view?usp=sharing",
+                    "caption": "Chimple learning material"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Image or video sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported, inaccessible, or unsafe media URL"
+          },
+          "409": {
+            "description": "The session is not connected — an engine exists for it but is not `ready`: disconnected, reconnecting, or still initializing, so the request never reached WhatsApp. Wait for `ready` and retry. A session that was never started answers `400` instead, and the session lifecycle routes answer `409` for a conflicting state rather than this. One window answers this while the session still reads `ready`: WhatsApp Web periodically reloads its own page and the engine re-injects into it — for those few seconds the answer is a `409` naming the reload; retry shortly."
+          },
+          "501": {
+            "description": "Sending media to a channel (`<id>@newsletter`) is not supported by the whatsapp-web.js engine — the page method it needs was removed by a WhatsApp Web update. Text to a channel still works."
+          }
+        },
+        "summary": "Detect a remote image or video and send it using the correct message type",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/api/sessions/{sessionId}/messages/send-video": {
       "post": {
         "operationId": "MessageController_sendVideo",
@@ -12138,6 +12199,45 @@
         },
         "required": [
           "chatId"
+        ]
+      },
+      "SendAutoMediaMessageDto": {
+        "type": "object",
+        "properties": {
+          "chatId": {
+            "type": "string",
+            "description": "Destination WhatsApp chat ID",
+            "example": "120363000000000000@g.us"
+          },
+          "url": {
+            "type": "string",
+            "description": "Public image or video URL. Google Drive /file/d/<id>/view sharing links are converted to their download URL.",
+            "example": "https://drive.google.com/file/d/FILE_ID/view?usp=sharing"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Text displayed with the image or video",
+            "maxLength": 1024
+          },
+          "mentions": {
+            "description": "WIDs to @mention (e.g. [\"62811@c.us\"]). The text/caption must also contain the @<number> token.",
+            "example": [
+              "628123456789@c.us"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quotedMessageId": {
+            "type": "string",
+            "description": "Quote an earlier message, turning this send into a reply. The id is engine-specific: whatsapp-web.js matches the serialized message id, Baileys matches the raw message key id and can only quote a message it has already stored. An id that cannot be resolved fails the send rather than delivering it unquoted.",
+            "example": "true_628123456789@c.us_3EB0ABCD"
+          }
+        },
+        "required": [
+          "chatId",
+          "url"
         ]
       },
       "SendAudioMessageDto": {

@@ -1,5 +1,5 @@
 import { fetch as undiciFetch } from 'undici';
-import { loadRemoteMediaBuffer, normalizeRemoteMediaUrl } from './load-remote-media';
+import { loadRemoteMediaBuffer, normalizeRemoteMediaUrl, probeRemoteVisualMediaKind } from './load-remote-media';
 import { SsrfBlockedError } from '../security/ssrf-guard';
 
 // Media download goes through undici's fetch (via the SSRF-pinning helper); mock it, not global fetch.
@@ -71,5 +71,36 @@ describe('normalizeRemoteMediaUrl', () => {
     expect(normalizeRemoteMediaUrl('https://drive.google.com.example/file/d/abc/view')).toBe(
       'https://drive.google.com.example/file/d/abc/view',
     );
+  });
+});
+
+describe('probeRemoteVisualMediaKind', () => {
+  afterEach(() => (undiciFetch as jest.Mock).mockReset());
+
+  const fakeResponse = (bytes: number[], contentType: string) => ({
+    ok: true,
+    status: 200,
+    headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? contentType : null) },
+    body: {
+      getReader: () => ({ read: () => Promise.resolve({ done: false, value: new Uint8Array(bytes) }) }),
+      cancel: () => Promise.resolve(),
+    },
+  });
+
+  it('uses an image content type without retaining the body', async () => {
+    (undiciFetch as jest.Mock).mockResolvedValue(fakeResponse([1, 2, 3], 'image/jpeg'));
+    await expect(probeRemoteVisualMediaKind('http://8.8.8.8/file')).resolves.toBe('image');
+  });
+
+  it('detects an octet-stream MP4 by its file signature', async () => {
+    (undiciFetch as jest.Mock).mockResolvedValue(
+      fakeResponse([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d], 'application/octet-stream'),
+    );
+    await expect(probeRemoteVisualMediaKind('http://8.8.8.8/file')).resolves.toBe('video');
+  });
+
+  it('rejects content that is neither an image nor a video', async () => {
+    (undiciFetch as jest.Mock).mockResolvedValue(fakeResponse([0x25, 0x50, 0x44, 0x46], 'application/pdf'));
+    await expect(probeRemoteVisualMediaKind('http://8.8.8.8/file')).rejects.toThrow(/Only image and video/);
   });
 });
