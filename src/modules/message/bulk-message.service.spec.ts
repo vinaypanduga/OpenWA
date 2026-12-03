@@ -246,6 +246,7 @@ describe('BulkMessageService.processBatch', () => {
     sendImageMessage?: jest.Mock;
     sendVideoMessage?: jest.Mock;
     sendAudioMessage?: jest.Mock;
+    sendPollMessage?: jest.Mock;
     getStatus: jest.Mock;
   };
   let engines: EngineRegistry;
@@ -279,6 +280,7 @@ describe('BulkMessageService.processBatch', () => {
       sendTextMessage: jest.fn().mockResolvedValue({ id: 'wa1', timestamp: 111 }),
       sendImageMessage: jest.fn().mockResolvedValue({ id: 'wa1', timestamp: 111 }),
       sendAudioMessage: jest.fn().mockResolvedValue({ id: 'wa1', timestamp: 111 }),
+      sendPollMessage: jest.fn().mockResolvedValue({ id: 'wa1', timestamp: 111 }),
       getStatus: jest.fn(() => EngineStatus.READY),
     };
     engines = new EngineRegistry();
@@ -703,6 +705,40 @@ describe('BulkMessageService.processBatch', () => {
       expect.objectContaining({ ptt: true, mimetype: 'audio/ogg; codecs=opus' }),
     );
     expect(messageService.saveOutgoingMessage).toHaveBeenCalledWith('s1', expect.objectContaining({ type: 'voice' }));
+  });
+
+  it('sends a scheduled bulk poll and persists the poll question for analytics and history', async () => {
+    const batch = makeBatch(1);
+    batch.messages = [
+      {
+        chatId: 'group@g.us',
+        type: 'poll',
+        content: {
+          poll: {
+            name: 'Which topic should we cover?',
+            options: ['Soil health', 'Water conservation'],
+            allowMultipleAnswers: true,
+          },
+        },
+      },
+    ];
+    repo.findOne.mockResolvedValue(batch);
+
+    await runProcessBatch();
+
+    expect(engine.sendPollMessage).toHaveBeenCalledWith('group@g.us', {
+      name: 'Which topic should we cover?',
+      options: ['Soil health', 'Water conservation'],
+      allowMultipleAnswers: true,
+    });
+    expect(messageService.saveOutgoingMessage).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({
+        chatId: 'group@g.us',
+        type: 'poll',
+        body: '📊 Which topic should we cover?',
+      }),
+    );
   });
 
   it('strips base64 media payloads from the stored batch once it completes (footprint)', async () => {

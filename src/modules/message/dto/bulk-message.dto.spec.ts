@@ -43,3 +43,23 @@ describe('SendBulkMessageDto content length + variables validation', () => {
     expect((await validateBulk(textItem('hi', { variables: [1, 2, 3] }))).length).toBeGreaterThan(0);
   });
 });
+
+describe('SendBulkMessageDto poll validation', () => {
+  const pollItem = (poll: unknown) => ({
+    messages: [{ chatId: '120@g.us', type: 'poll', content: { poll } }],
+  });
+
+  it('accepts a poll with 2–12 options and an optional multi-answer flag', async () => {
+    expect(
+      await validateBulk(pollItem({ name: 'Choose topics', options: ['Soil', 'Water'], allowMultipleAnswers: true })),
+    ).toHaveLength(0);
+  });
+
+  it('rejects fewer than two options, blank options, and non-boolean flags', async () => {
+    expect((await validateBulk(pollItem({ name: 'Choose', options: ['One'] }))).length).toBeGreaterThan(0);
+    expect((await validateBulk(pollItem({ name: 'Choose', options: ['One', ''] }))).length).toBeGreaterThan(0);
+    expect(
+      (await validateBulk(pollItem({ name: 'Choose', options: ['One', 'Two'], allowMultipleAnswers: 'yes' }))).length,
+    ).toBeGreaterThan(0);
+  });
+});

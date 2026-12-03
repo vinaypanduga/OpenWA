@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Loader2, Send, Trash2 } from 'lucide-react';
+import { CalendarClock, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRole } from '../hooks/useRole';
@@ -37,6 +37,12 @@ const toLocalTime = (date: Date) =>
 
 const scheduledMessagePreview = (messageType: ScheduledMessageType, content: Record<string, unknown>) => {
   if (messageType === 'text') return typeof content.text === 'string' ? content.text : '';
+  if (messageType === 'poll') {
+    const poll = content.poll as { name?: unknown; options?: unknown } | undefined;
+    const name = typeof poll?.name === 'string' ? poll.name : 'Poll';
+    const count = Array.isArray(poll?.options) ? poll.options.length : 0;
+    return `${name}${count ? ` · ${count} options` : ''}`;
+  }
 
   const caption = typeof content.caption === 'string' ? content.caption.trim() : '';
   const media = content[messageType];
@@ -62,6 +68,9 @@ export function ScheduledMessages() {
   const [text, setText] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
   const [caption, setCaption] = useState('');
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
+  const [allowMultipleAnswers, setAllowMultipleAnswers] = useState(false);
   const [scheduleType, setScheduleType] = useState<ScheduledMessageScheduleType>('once');
   const [scheduledAt, setScheduledAt] = useState(() => toLocalInput(new Date(Date.now() + 5 * 60_000)));
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>([new Date().getDay()]);
@@ -100,10 +109,23 @@ export function ScheduledMessages() {
       toast.error('Select at least one weekday');
       return;
     }
+    const cleanedPollOptions = pollOptions.map(option => option.trim()).filter(Boolean);
+    if (messageType === 'poll' && (!pollQuestion.trim() || cleanedPollOptions.length < 2)) {
+      toast.error('Enter a poll question and at least two options');
+      return;
+    }
     const content =
       messageType === 'text'
         ? { text: text.trim() }
-        : { [messageType]: { url: mediaUrl.trim() }, caption: caption.trim() || undefined };
+        : messageType === 'poll'
+          ? {
+              poll: {
+                name: pollQuestion.trim(),
+                options: cleanedPollOptions,
+                allowMultipleAnswers,
+              },
+            }
+          : { [messageType]: { url: mediaUrl.trim() }, caption: caption.trim() || undefined };
     try {
       await createMutation.mutateAsync({
         sessionId,
@@ -126,6 +148,9 @@ export function ScheduledMessages() {
       setText('');
       setMediaUrl('');
       setCaption('');
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setAllowMultipleAnswers(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to schedule message');
     }
@@ -230,6 +255,7 @@ export function ScheduledMessages() {
                     <option value="video">Video</option>
                     <option value="audio">Audio</option>
                     <option value="document">Document</option>
+                    <option value="poll">Poll</option>
                   </select>
                 </label>
                 <label className="form-group">
@@ -300,6 +326,71 @@ export function ScheduledMessages() {
                     disabled={!canWrite}
                   />
                 </label>
+              ) : messageType === 'poll' ? (
+                <div className="scheduled-poll-fields">
+                  <label className="form-group">
+                    <span>Poll question</span>
+                    <input
+                      value={pollQuestion}
+                      maxLength={255}
+                      onChange={event => setPollQuestion(event.target.value)}
+                      placeholder="Which topic should we cover next?"
+                      disabled={!canWrite}
+                    />
+                  </label>
+                  <div className="form-group">
+                    <span>Poll options</span>
+                    <div className="scheduled-poll-options">
+                      {pollOptions.map((option, index) => (
+                        <div className="scheduled-poll-option" key={index}>
+                          <input
+                            value={option}
+                            maxLength={100}
+                            onChange={event =>
+                              setPollOptions(current =>
+                                current.map((value, optionIndex) =>
+                                  optionIndex === index ? event.target.value : value,
+                                ),
+                              )
+                            }
+                            placeholder={`Option ${index + 1}`}
+                            disabled={!canWrite}
+                          />
+                          {pollOptions.length > 2 && (
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              onClick={() => setPollOptions(current => current.filter((_, i) => i !== index))}
+                              disabled={!canWrite}
+                              aria-label={`Remove option ${index + 1}`}
+                            >
+                              <X size={16} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {pollOptions.length < 12 && (
+                      <button
+                        type="button"
+                        className="scheduled-add-option"
+                        onClick={() => setPollOptions(current => [...current, ''])}
+                        disabled={!canWrite}
+                      >
+                        <Plus size={15} /> Add option
+                      </button>
+                    )}
+                  </div>
+                  <label className="scheduled-poll-multiple">
+                    <input
+                      type="checkbox"
+                      checked={allowMultipleAnswers}
+                      onChange={event => setAllowMultipleAnswers(event.target.checked)}
+                      disabled={!canWrite}
+                    />
+                    <span>Allow multiple answers</span>
+                  </label>
+                </div>
               ) : (
                 <>
                   <label className="form-group">
@@ -347,7 +438,11 @@ export function ScheduledMessages() {
                   createMutation.isPending ||
                   !customGroupId ||
                   !name.trim() ||
-                  (messageType === 'text' ? !text.trim() : !mediaUrl.trim()) ||
+                  (messageType === 'text'
+                    ? !text.trim()
+                    : messageType === 'poll'
+                      ? !pollQuestion.trim() || pollOptions.filter(option => option.trim()).length < 2
+                      : !mediaUrl.trim()) ||
                   (scheduleType === 'weekly' && !recurrenceDays.length)
                 }
               >

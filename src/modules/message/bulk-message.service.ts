@@ -45,6 +45,7 @@ interface BulkMessageContent {
   video?: { url?: string; base64?: string; mimetype?: string; filename?: string };
   audio?: { url?: string; base64?: string; mimetype?: string; filename?: string; ptt?: boolean };
   document?: { url?: string; base64?: string; mimetype?: string; filename?: string };
+  poll?: { name: string; options: string[]; allowMultipleAnswers?: boolean };
 }
 
 /**
@@ -289,6 +290,7 @@ export class BulkMessageService implements OnApplicationBootstrap {
     for (const { content } of messages) {
       this.assertContentMediaWithinCap(content);
     }
+    for (const message of messages) this.assertPollContent(message.type, message.content);
 
     const batchId = dto.batchId || `batch_${randomUUID().split('-')[0]}`;
 
@@ -613,6 +615,7 @@ export class BulkMessageService implements OnApplicationBootstrap {
       // gate rewrite can grow base64 media past the limit createBatch verified on the raw input.
       // A violation fails just this item (honouring stopOnError) instead of sending it.
       this.assertContentMediaWithinCap(content);
+      this.assertPollContent(msg.type, content);
 
       // Send message based on type. The engine call is bracketed on its own so the pacing breaker
       // hears exactly what the single-send path feeds it (message.service failSend/persistSentState):
@@ -771,6 +774,21 @@ export class BulkMessageService implements OnApplicationBootstrap {
     }
   }
 
+  private assertPollContent(type: string, content: BulkMessageContent): void {
+    if (type !== 'poll') return;
+    const poll = content.poll;
+    const options = poll?.options;
+    if (!poll?.name?.trim() || poll.name.length > 255) {
+      throw new BadRequestException('Poll question is required and must not exceed 255 characters');
+    }
+    if (!Array.isArray(options) || options.length < 2 || options.length > 12) {
+      throw new BadRequestException('Poll must contain between 2 and 12 options');
+    }
+    if (options.some(option => typeof option !== 'string' || !option.trim() || option.length > 100)) {
+      throw new BadRequestException('Poll options must be non-empty and must not exceed 100 characters');
+    }
+  }
+
   /**
    * Drop base64 payloads from a finished batch's stored message list. A completed/cancelled batch is
    * terminal (never resumed), so the (often multi-MB) base64 in `message_batches.messages` is dead
@@ -838,6 +856,7 @@ export class BulkMessageService implements OnApplicationBootstrap {
         );
       }
     }
+    this.assertPollContent(rendered.poll ? 'poll' : '', rendered);
     return rendered;
   }
 
@@ -860,7 +879,7 @@ export class BulkMessageService implements OnApplicationBootstrap {
       await this.messageService.saveOutgoingMessage(sessionId, {
         waMessageId: result.id,
         chatId,
-        body: content.text ?? content.caption ?? '',
+        body: type === 'poll' ? `📊 ${content.poll?.name ?? ''}` : (content.text ?? content.caption ?? ''),
         type: persistType,
         timestamp: result.timestamp,
         status: MessageStatus.SENT,
@@ -924,6 +943,12 @@ export class BulkMessageService implements OnApplicationBootstrap {
           filename: content.document?.filename,
           caption: content.caption,
           mentions: content.mentions,
+        });
+      case 'poll':
+        return engine.sendPollMessage(chatId, {
+          name: content.poll?.name || '',
+          options: content.poll?.options || [],
+          allowMultipleAnswers: content.poll?.allowMultipleAnswers === true,
         });
       default:
         return Promise.reject(new Error(`Unsupported message type: ${type}`));

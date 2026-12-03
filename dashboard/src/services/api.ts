@@ -191,7 +191,7 @@ export interface SupabaseCustomGroupSource {
 }
 
 export type ScheduledMessageStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
-export type ScheduledMessageType = 'text' | 'image' | 'video' | 'audio' | 'document';
+export type ScheduledMessageType = 'text' | 'image' | 'video' | 'audio' | 'document' | 'poll';
 export type ScheduledMessageScheduleType = 'once' | 'weekly';
 export interface ScheduledMessage {
   id: string;

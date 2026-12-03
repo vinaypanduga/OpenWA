@@ -130,6 +130,17 @@ export class ScheduledMessageService implements OnApplicationBootstrap, OnModule
     type: CreateScheduledMessageDto['messageType'],
     content: CreateScheduledMessageDto['content'],
   ): void {
+    if (type === 'poll') {
+      const poll = content.poll;
+      if (!poll || typeof poll !== 'object' || !poll.name?.trim()) {
+        throw new BadRequestException('Poll question is required');
+      }
+      const options = poll.options?.map(option => option.trim()) ?? [];
+      if (options.length < 2 || options.length > 12 || options.some(option => !option || option.length > 100)) {
+        throw new BadRequestException('Poll must contain between 2 and 12 non-empty options');
+      }
+      return;
+    }
     const media = type === 'text' ? undefined : content[type];
     if (type === 'text' && !content.text?.trim()) throw new BadRequestException('Text message content is required');
     if (type !== 'text' && (!media || typeof media !== 'object' || !(media.url || media.base64))) {

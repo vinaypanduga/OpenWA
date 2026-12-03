@@ -15,7 +15,7 @@ export enum ScheduledMessageScheduleType {
   WEEKLY = 'weekly',
 }
 
-export type ScheduledMessageType = 'text' | 'image' | 'video' | 'audio' | 'document';
+export type ScheduledMessageType = 'text' | 'image' | 'video' | 'audio' | 'document' | 'poll';
 
 @Entity('scheduled_messages')
 @Index('IDX_schedules_retention', ['status', 'updatedAt'])

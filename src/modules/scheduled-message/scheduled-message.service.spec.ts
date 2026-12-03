@@ -157,6 +157,51 @@ describe('ScheduledMessageService recurrence', () => {
     ).rejects.toThrow('at least 1 second');
   });
 
+  it('creates a scheduled poll with its question, choices, and multi-answer setting intact', async () => {
+    await service.create('session-1', {
+      name: 'Weekly topic poll',
+      customGroupId: 'collection-1',
+      messageType: 'poll',
+      content: {
+        poll: {
+          name: 'Which topic should we cover?',
+          options: ['Soil health', 'Water conservation'],
+          allowMultipleAnswers: true,
+        },
+      },
+      scheduledAt: '2026-09-08T05:00:00.000Z',
+      minDelaySeconds: 2,
+      maxDelaySeconds: 10,
+    });
+
+    expect(repository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageType: 'poll',
+        content: {
+          poll: {
+            name: 'Which topic should we cover?',
+            options: ['Soil health', 'Water conservation'],
+            allowMultipleAnswers: true,
+          },
+        },
+      }),
+    );
+  });
+
+  it('rejects a scheduled poll with fewer than two non-empty choices', async () => {
+    await expect(
+      service.create('session-1', {
+        name: 'Invalid poll',
+        customGroupId: 'collection-1',
+        messageType: 'poll',
+        content: { poll: { name: 'Choose one', options: ['Only option', '   '] } },
+        scheduledAt: '2026-09-08T05:00:00.000Z',
+        minDelaySeconds: 2,
+        maxDelaySeconds: 10,
+      }),
+    ).rejects.toThrow('between 2 and 12 non-empty options');
+  });
+
   it('calculates and persists the first selected weekly occurrence', async () => {
     await service.create('session-1', {
       name: 'Parent update',
@@ -225,10 +270,7 @@ describe('ScheduledMessageService recurrence', () => {
 
     await (service as unknown as { reconcile(value: ScheduledMessage): Promise<void> }).reconcile(schedule);
 
-    expect(bulkMessages.resumeUntouchedScheduledBatch).toHaveBeenCalledWith(
-      schedule.sessionId,
-      schedule.batchId,
-    );
+    expect(bulkMessages.resumeUntouchedScheduledBatch).toHaveBeenCalledWith(schedule.sessionId, schedule.batchId);
     expect(repository.update).not.toHaveBeenCalled();
   });
 });

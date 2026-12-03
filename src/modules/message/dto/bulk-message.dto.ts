@@ -12,6 +12,8 @@ import {
   Min,
   Max,
   ArrayMaxSize,
+  ArrayMinSize,
+  IsNotEmpty,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Validate } from 'class-validator';
@@ -53,6 +55,29 @@ class BulkMediaDto {
   ptt?: boolean;
 }
 
+class BulkPollDto {
+  @ApiProperty({ description: 'Poll question', maxLength: 255 })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  name!: string;
+
+  @ApiProperty({ description: 'Poll options', type: [String], minItems: 2, maxItems: 12 })
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(12)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(100, { each: true })
+  options!: string[];
+
+  @ApiPropertyOptional({ description: 'Allow selecting more than one option', default: false })
+  @ToStrictBoolean()
+  @IsOptional()
+  @IsBoolean()
+  allowMultipleAnswers?: boolean;
+}
+
 class BulkMessageContentDto {
   @ApiPropertyOptional({ description: 'Text content for text messages', maxLength: MESSAGE_TEXT_MAX_LENGTH })
   @IsOptional()
@@ -87,6 +112,12 @@ class BulkMessageContentDto {
   @Type(() => BulkMediaDto)
   document?: BulkMediaDto;
 
+  @ApiPropertyOptional({ description: 'Poll question and choices', type: BulkPollDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BulkPollDto)
+  poll?: BulkPollDto;
+
   @ApiPropertyOptional({ description: 'Caption for media messages', maxLength: 1024 })
   @IsOptional()
   @IsString()
@@ -111,9 +142,9 @@ class BulkMessageItemDto {
   @IsString()
   chatId!: string;
 
-  @ApiProperty({ description: 'Message type', enum: ['text', 'image', 'video', 'audio', 'document'] })
-  @IsIn(['text', 'image', 'video', 'audio', 'document'])
-  type!: 'text' | 'image' | 'video' | 'audio' | 'document';
+  @ApiProperty({ description: 'Message type', enum: ['text', 'image', 'video', 'audio', 'document', 'poll'] })
+  @IsIn(['text', 'image', 'video', 'audio', 'document', 'poll'])
+  type!: 'text' | 'image' | 'video' | 'audio' | 'document' | 'poll';
 
   @ApiProperty({ description: 'Message content based on type' })
   @ValidateNested()

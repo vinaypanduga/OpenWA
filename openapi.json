@@ -13001,6 +13001,34 @@
           }
         }
       },
+      "BulkPollDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Poll question",
+            "maxLength": 255
+          },
+          "options": {
+            "description": "Poll options",
+            "minItems": 2,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowMultipleAnswers": {
+            "type": "boolean",
+            "description": "Allow selecting more than one option",
+            "default": false
+          }
+        },
+        "required": [
+          "name",
+          "options"
+        ]
+      },
       "BulkMessageContentDto": {
         "type": "object",
         "properties": {
@@ -13041,6 +13069,14 @@
               }
             ]
           },
+          "poll": {
+            "description": "Poll question and choices",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BulkPollDto"
+              }
+            ]
+          },
           "caption": {
             "type": "string",
             "description": "Caption for media messages",
@@ -13074,7 +13110,8 @@
               "image",
               "video",
               "audio",
-              "document"
+              "document",
+              "poll"
             ]
           },
           "content": {
@@ -14210,6 +14247,33 @@
           }
         }
       },
+      "ScheduledPollDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Poll question",
+            "maxLength": 255,
+            "example": "Which topic should we cover next?"
+          },
+          "options": {
+            "description": "Between 2 and 12 poll options",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowMultipleAnswers": {
+            "type": "boolean",
+            "description": "Allow voters to select more than one option",
+            "default": false
+          }
+        },
+        "required": [
+          "name",
+          "options"
+        ]
+      },
       "ScheduledMessageContentDto": {
         "type": "object",
         "properties": {
@@ -14228,6 +14292,9 @@
           },
           "document": {
             "$ref": "#/components/schemas/ScheduledMediaDto"
+          },
+          "poll": {
+            "$ref": "#/components/schemas/ScheduledPollDto"
           },
           "caption": {
             "type": "string",
@@ -14255,7 +14322,8 @@
               "image",
               "video",
               "audio",
-              "document"
+              "document",
+              "poll"
             ],
             "example": "video"
           },
@@ -14340,7 +14408,8 @@
               "image",
               "video",
               "audio",
-              "document"
+              "document",
+              "poll"
             ]
           },
           "content": {

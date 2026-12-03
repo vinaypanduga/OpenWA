@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayNotEmpty,
+  ArrayMaxSize,
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsDateString,
@@ -8,6 +10,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsBoolean,
   IsObject,
   IsOptional,
   IsString,
@@ -16,7 +19,9 @@ import {
   Matches,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ScheduledMessageScheduleType, ScheduledMessageStatus } from '../entities/scheduled-message.entity';
 
 const MAX_DELAY_SECONDS = 3600;
@@ -48,6 +53,28 @@ class ScheduledMediaDto {
   ptt?: boolean;
 }
 
+class ScheduledPollDto {
+  @ApiProperty({ description: 'Poll question', maxLength: 255, example: 'Which topic should we cover next?' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  name!: string;
+
+  @ApiProperty({ type: [String], description: 'Between 2 and 12 poll options' })
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(12)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(100, { each: true })
+  options!: string[];
+
+  @ApiPropertyOptional({ description: 'Allow voters to select more than one option', default: false })
+  @IsOptional()
+  @IsBoolean()
+  allowMultipleAnswers?: boolean;
+}
+
 export class ScheduledMessageContentDto {
   @ApiPropertyOptional({ description: 'Text content' })
   @IsOptional()
@@ -75,6 +102,12 @@ export class ScheduledMessageContentDto {
   @IsObject()
   document?: ScheduledMediaDto;
 
+  @ApiPropertyOptional({ type: ScheduledPollDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ScheduledPollDto)
+  poll?: ScheduledPollDto;
+
   @ApiPropertyOptional({ description: 'Caption for media messages', maxLength: 1024 })
   @IsOptional()
   @IsString()
@@ -94,12 +127,13 @@ export class CreateScheduledMessageDto {
   @IsNotEmpty()
   customGroupId!: string;
 
-  @ApiProperty({ enum: ['text', 'image', 'video', 'audio', 'document'], example: 'video' })
-  @IsIn(['text', 'image', 'video', 'audio', 'document'])
-  messageType!: 'text' | 'image' | 'video' | 'audio' | 'document';
+  @ApiProperty({ enum: ['text', 'image', 'video', 'audio', 'document', 'poll'], example: 'video' })
+  @IsIn(['text', 'image', 'video', 'audio', 'document', 'poll'])
+  messageType!: 'text' | 'image' | 'video' | 'audio' | 'document' | 'poll';
 
   @ApiProperty({ type: ScheduledMessageContentDto })
-  @IsObject()
+  @ValidateNested()
+  @Type(() => ScheduledMessageContentDto)
   content!: ScheduledMessageContentDto;
 
   @ApiPropertyOptional({
@@ -170,7 +204,7 @@ export class ScheduledMessageResponseDto {
   @ApiProperty() sessionId!: string;
   @ApiProperty() customGroupId!: string;
   @ApiProperty() name!: string;
-  @ApiProperty({ enum: ['text', 'image', 'video', 'audio', 'document'] }) messageType!: string;
+  @ApiProperty({ enum: ['text', 'image', 'video', 'audio', 'document', 'poll'] }) messageType!: string;
   @ApiProperty() content!: Record<string, unknown>;
   @ApiProperty({ type: String, format: 'date-time' }) scheduledAt!: Date;
   @ApiProperty({ enum: ScheduledMessageScheduleType }) scheduleType!: ScheduledMessageScheduleType;
