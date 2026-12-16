@@ -1440,7 +1440,7 @@ export const pluginInstancesApi = {
 // Statistics API (mirrors src/modules/stats)
 // =============================================================================
 
-export type StatsPeriod = '24h' | '7d' | '30d';
+export type StatsPeriod = '24h' | '3d' | '7d' | '30d';
 
 export interface OverviewStats {
   sessions: { active: number; total: number; byStatus: Record<string, number> };

@@ -279,7 +279,7 @@ export class StatsService {
   }
 
   async getMessageStats(
-    period: '24h' | '7d' | '30d',
+    period: '24h' | '3d' | '7d' | '30d',
     groupIds?: readonly string[],
     sessionIds?: readonly string[],
   ): Promise<MessageStats> {
@@ -400,7 +400,7 @@ export class StatsService {
   }
 
   private async loadMessageStats(
-    period: '24h' | '7d' | '30d',
+    period: '24h' | '3d' | '7d' | '30d',
     groupIds: readonly string[] = [],
     sessionIds: readonly string[] = [],
   ): Promise<MessageStats> {
@@ -821,11 +821,13 @@ export class StatsService {
     };
   }
 
-  private getPeriodStart(period: '24h' | '7d' | '30d'): Date {
+  private getPeriodStart(period: '24h' | '3d' | '7d' | '30d'): Date {
     const now = new Date();
     switch (period) {
       case '24h':
         return new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      case '3d':
+        return new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
       case '7d':
         return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
       case '30d':

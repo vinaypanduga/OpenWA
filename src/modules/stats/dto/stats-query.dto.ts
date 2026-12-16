@@ -8,12 +8,12 @@ export class StatsQueryDto {
   // selector is invisible to every client reading the contract.
   @ApiPropertyOptional({
     description: 'Time window for the returned series.',
-    enum: ['24h', '7d', '30d'],
+    enum: ['24h', '3d', '7d', '30d'],
     default: '24h',
   })
   @IsOptional()
-  @IsIn(['24h', '7d', '30d'])
-  period?: '24h' | '7d' | '30d' = '24h';
+  @IsIn(['24h', '3d', '7d', '30d'])
+  period?: '24h' | '3d' | '7d' | '30d' = '24h';
 
   @ApiPropertyOptional({
     description: 'Limit every returned metric to one WhatsApp group chat.',

@@ -119,3 +119,15 @@ describe('StatsQueryDto group filter', () => {
     await expect(arrayErrorsFor(['alpha@g.us', 'person@c.us'])).resolves.not.toHaveLength(0);
   });
 });
+
+describe('StatsQueryDto period validation', () => {
+  const errorsFor = (period: string) => validate(Object.assign(new StatsQueryDto(), { period }));
+
+  it.each(['24h', '3d', '7d', '30d'])('accepts the %s analytics window', async period => {
+    await expect(errorsFor(period)).resolves.toHaveLength(0);
+  });
+
+  it('rejects an unsupported analytics window', async () => {
+    await expect(errorsFor('2d')).resolves.not.toHaveLength(0);
+  });
+});
