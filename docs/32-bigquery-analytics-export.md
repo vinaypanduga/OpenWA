@@ -1,7 +1,9 @@
 # BigQuery Analytics Export
 
-OpenWA exports one minimal set of aggregate analytics rows every 7 days. Each window contains one
-`Overall` row plus one row for every saved target-audience name. By default, the first enabled run
+OpenWA exports aggregate analytics every 7 days. Each window contains one `Overall` row plus one row
+for every saved target-audience name. It also writes exact-message aggregates to a companion table.
+Set `BIGQUERY_MESSAGE_TABLE_ID` to choose its name; otherwise OpenWA appends `_messages` to
+`BIGQUERY_TABLE_ID`. By default, the first enabled run
 exports the 7 completed UTC days ending at the current `00:00:00 UTC`. Set an explicit
 start boundary when a new deployment must collect only future data. A window is published only
 after all 7 days have elapsed. Later windows begin at the latest completed `window_end` already
@@ -45,6 +47,7 @@ BIGQUERY_ANALYTICS_EXPORT_ENABLED=true
 BIGQUERY_PROJECT_ID=my-google-cloud-project
 BIGQUERY_DATASET_ID=openwa_analytics
 BIGQUERY_TABLE_ID=message_analytics_7d
+BIGQUERY_MESSAGE_TABLE_ID=wa_message_wise_analytics
 BIGQUERY_LOCATION=australia-southeast1
 BIGQUERY_ANALYTICS_EXPORT_START_AT=2026-09-28T00:00:00.000Z
 BIGQUERY_NORMAL_SESSION_IDS=normal-session-uuid
@@ -114,9 +117,50 @@ with a nullable `STRING` column; its unwanted JSON values are discarded. Histori
 `Overall` row, one `API` row, and one row per saved audience name. `Overall` and `API` are reserved
 audience labels.
 
-The export deliberately excludes phone numbers, chat IDs, WhatsApp group IDs/names, session
-IDs/names, message bodies, time-series rows, and the former full `analytics_json` payload. Saved
-target-audience names are the only names included.
+The aggregate table deliberately excludes phone numbers, chat IDs, WhatsApp group IDs/names,
+session IDs/names, message bodies, time-series rows, and the former full `analytics_json` payload.
+Saved target-audience names are the only names included there.
+
+## Individual-message companion table
+
+For `BIGQUERY_MESSAGE_TABLE_ID=wa_message_wise_analytics`, OpenWA creates that exact table name.
+When the setting is omitted and `BIGQUERY_TABLE_ID=message_analytics_7d`, it creates
+`message_analytics_7d_messages`. One row represents exact duplicate outgoing content within one
+login scope (`Overall` or `API`), India calendar date (Asia/Kolkata), and seven-day export window.
+Sending the same text to 100 groups on the same date within the window produces one row with
+`sent_count = 100`. No group name or group ID is exported. A calendar date can occur in two
+adjacent exports if the UTC weekly boundary falls within that date.
+
+| Field                            | Meaning                                                                                  |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `export_id`                      | Stable content/window key used for retry-safe upserts                                    |
+| `exported_at`                    | Time OpenWA wrote the snapshot                                                           |
+| `window_start` / `end`           | Exact half-open UTC analytics window                                                     |
+| `window_days`                    | Always `7`                                                                               |
+| `target_audience`                | `Overall` for normal-login sessions or `API` for API-login sessions                      |
+| `message_type`                   | Text, image, video, voice, poll, and so on                                               |
+| `message_text`                   | Text, media caption, or poll question                                                    |
+| `message_date`                   | Send date in Asia/Kolkata                                                                |
+| `first_sent_at` / `last_sent_at` | First and last send timestamps in the row                                                |
+| `sent_at`                        | Midpoint of the first and last send timestamps                                           |
+| `sent_member_count`              | Intended recipients summed per copy, including repeated recipients                       |
+| `reply_count`                    | Incoming messages that quote a copy within the export window                             |
+| `sent_count`                     | Number of copies of the exact content sent during the window                             |
+| `delivered_count`                | Sum of recipient delivery counts across those copies                                     |
+| `read_count`                     | Sum of recipient read counts across those copies                                         |
+| `reaction_count`                 | Total active emoji reactions across the copies                                           |
+| `poll_option_votes`              | JSON array of `{ option, voterCount }` totals; `[]` for non-poll rows                    |
+| `poll_member_count`              | Distinct recorded voters across the poll copies in the row; null for other message types |
+
+Poll voter identifiers are SHA-256 hashed in the local message metadata so a participant can change
+or clear a selection without inflating the count. Only option totals reach BigQuery. Poll voting
+history collected before this feature was deployed cannot be reconstructed reliably; new vote
+events are counted automatically. Delivery and read counts remain best-effort WhatsApp receipts.
+
+Group recipient counts use the roster size obtained near send time, excluding the sending account.
+If any copy has an unknown audience size, the row's `sent_member_count` is null. This includes
+older group sends with no recorded roster size. Replies without a recorded quoted-message ID
+cannot be attributed to a specific send.
 
 ## Verification
 
@@ -145,6 +189,31 @@ WHERE window_end = (
   FROM `my-google-cloud-project.openwa_analytics.message_analytics_7d`
 )
 ORDER BY target_audience;
+```
+
+To read individual-message analytics for the latest completed window:
+
+```sql
+SELECT
+  target_audience,
+  message_type,
+  message_text,
+  message_date,
+  DATETIME(sent_at, 'Asia/Kolkata') AS sent_at_ist,
+  sent_count,
+  sent_member_count,
+  reply_count,
+  delivered_count,
+  read_count,
+  reaction_count,
+  poll_member_count,
+  poll_option_votes
+FROM `my-google-cloud-project.openwa_analytics.message_analytics_7d_messages`
+WHERE window_end = (
+  SELECT MAX(window_end)
+  FROM `my-google-cloud-project.openwa_analytics.message_analytics_7d_messages`
+)
+ORDER BY message_date DESC, sent_at_ist DESC, message_type, message_text;
 ```
 
 Authentication, permission, and transient BigQuery errors are logged and retried on the next hourly

@@ -133,6 +133,29 @@ describe('MessageProjector', () => {
   });
 
   describe('handleMessageReceipt', () => {
+    it('removes the sender receipt from a two-person group', async () => {
+      messageRepository.findOne.mockResolvedValue({
+        id: 'row-1',
+        chatId: 'group@g.us',
+        direction: MessageDirection.OUTGOING,
+        from: '628111',
+        deliveredTo: ['628111@c.us', '628222@c.us'],
+        readBy: ['628111@c.us'],
+        deliveryCount: 2,
+        readCount: 1,
+      });
+      projector.handleMessageReceipt('s1', engine, {
+        messageId: 'WA1',
+        deliveredTo: ['628111:1@s.whatsapp.net'],
+        readBy: ['628222@s.whatsapp.net'],
+      });
+      await settle();
+      await settle();
+      expect(messageRepository.update).toHaveBeenCalledWith(
+        { id: 'row-1' },
+        { deliveredTo: ['628222@c.us'], readBy: ['628222@c.us'], deliveryCount: 1, readCount: 1 },
+      );
+    });
     it('merges recipient receipts as unique sets and treats a read as delivered', async () => {
       messageRepository.findOne.mockResolvedValue({
         id: 'row-1',
@@ -305,6 +328,41 @@ describe('MessageProjector', () => {
         { sessionId: 's1', waMessageId: 'WA1' },
         { metadata: { reactions: { '627@c.us': '❤️' } }, reactionCount: 1 },
       );
+    });
+  });
+
+  describe('applyPollVoteQueued', () => {
+    it('stores the latest selected options under a hashed voter key', async () => {
+      messageRepository.findOne.mockResolvedValue({
+        id: 'row-poll',
+        type: 'poll',
+        metadata: { poll: { question: 'Choose', options: ['A', 'B'], votes: {} } },
+      });
+
+      projector.applyPollVoteQueued('s1', {
+        messageId: 'POLL1',
+        voterId: 'member@c.us',
+        selectedOptions: ['B'],
+        timestamp: 1_700_000_000,
+      });
+      await settle();
+      await settle();
+
+      const updateCalls = messageRepository.update.mock.calls as unknown as Array<
+        [unknown, { metadata: Record<string, unknown> }]
+      >;
+      const update = updateCalls[0][1];
+      const serialized = JSON.stringify(update.metadata);
+      expect(serialized).not.toContain('member@c.us');
+      const poll = update.metadata.poll as { votes: Record<string, string[]>; lastVoteAt: number };
+      expect(Object.keys(poll.votes)).toHaveLength(1);
+      expect(Object.keys(poll.votes)[0]).toMatch(/^[a-f0-9]{64}$/);
+      expect(Object.values(poll.votes)).toEqual([['B']]);
+      expect(poll).toMatchObject({
+        question: 'Choose',
+        options: ['A', 'B'],
+        lastVoteAt: 1_700_000_000,
+      });
     });
   });
 

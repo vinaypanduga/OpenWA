@@ -75,6 +75,14 @@ export const isValidTimeZone = (timeZone: string): boolean => {
   }
 };
 
+/** Resolve a selected calendar date to its requested local time, rejecting impossible dates/times. */
+export function customDateOccurrence(date: string, time: string, timeZone: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  return wallClockToInstant({ year, month, day, hour, minute }, timeZone);
+}
+
 /** Returns the first selected weekday/time strictly after `after` (0=Sunday ... 6=Saturday). */
 export const nextWeeklyOccurrence = (weekdays: number[], time: string, timeZone: string, after: Date): Date => {
   const selected = new Set(weekdays);

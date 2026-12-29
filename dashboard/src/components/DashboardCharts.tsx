@@ -18,6 +18,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  Download,
   Eye,
   Layers3,
   MessageSquare,
@@ -30,11 +31,17 @@ import {
   useSessionGroupListsQueries,
   useStatsMessagesQuery,
 } from '../hooks/queries';
-import type { Session, StatsPeriod } from '../services/api';
+import { statsApi, type Session, type StatsPeriod } from '../services/api';
+import { escapeCsvCell } from '../utils/csv';
 import { WidgetTooltip } from './WidgetTooltip';
 import './DashboardCharts.css';
 
 const PERIODS: StatsPeriod[] = ['24h', '3d', '7d'];
+const EXPORT_TIME_FORMAT = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Kolkata',
+  dateStyle: 'short',
+  timeStyle: 'medium',
+});
 
 // Stable, distinct color per message type (recharts needs literal colors). Keyed by type name —
 // not array index — so two types can never share a color, and a slice keeps its color even when the
@@ -84,11 +91,72 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
   const [period, setPeriod] = useState<StatsPeriod>('24h');
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [groupSearch, setGroupSearch] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
   const { data, isLoading, isError, error } = useStatsMessagesQuery(period, selectedGroupIds, analyticsVisible);
   const allSessionIds = sessions.map(session => session.id);
   const readySessionIds = sessions.filter(session => session.status === 'ready').map(session => session.id);
   const groupListQueries = useSessionGroupListsQueries(analyticsVisible ? readySessionIds : []);
   const customGroupQueries = useSessionCustomGroupListsQueries(analyticsVisible ? allSessionIds : []);
+
+  const exportAnalytics = async () => {
+    setExporting(true);
+    setExportFailed(false);
+    try {
+      const rows = await statsApi.exportMessages(period, selectedGroupIds);
+      const columns = [
+        'message_date',
+        'first_sent_at_ist',
+        'last_sent_at_ist',
+        'sent_at_ist',
+        'message_type',
+        'message_text',
+        'sent_count',
+        'sent_member_count',
+        'delivered_count',
+        'read_count',
+        'reply_count',
+        'reaction_count',
+        'reaction_breakdown',
+        'poll_member_count',
+        'poll_option_votes',
+      ];
+      const lines = rows.map(row =>
+        [
+          row.messageDate,
+          EXPORT_TIME_FORMAT.format(new Date(row.firstSentAt)),
+          EXPORT_TIME_FORMAT.format(new Date(row.lastSentAt)),
+          EXPORT_TIME_FORMAT.format(new Date(row.sentAt)),
+          row.messageType,
+          row.messageText,
+          row.sentCount,
+          row.sentMemberCount,
+          row.deliveredCount,
+          row.readCount,
+          row.replyCount,
+          row.reactionCount,
+          JSON.stringify(row.reactionBreakdown),
+          row.pollMemberCount,
+          JSON.stringify(row.pollOptionVotes),
+        ]
+          .map(escapeCsvCell)
+          .join(','),
+      );
+      const blob = new Blob(['\uFEFF', columns.join(','), '\r\n', lines.join('\r\n')], {
+        type: 'text/csv;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `openwa-message-analytics-${period}-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setExportFailed(true);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // Unscoped non-admin API keys still 403 on /stats/messages; a session-scoped dashboard login is
   // allowed and receives only its assigned sessions. Any OTHER error (e.g. a server 500) is a real
@@ -374,8 +442,25 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="btn-secondary analytics-visibility-button"
+            disabled={exporting}
+            onClick={() => void exportAnalytics()}
+          >
+            <Download size={16} aria-hidden="true" />
+            {exporting
+              ? t('dashboard.charts.exporting', { defaultValue: 'Exporting…' })
+              : t('dashboard.charts.export', { defaultValue: 'Export CSV' })}
+          </button>
         </div>
       </div>
+
+      {exportFailed && (
+        <div className="analytics-scope-note" role="alert">
+          {t('dashboard.charts.exportFailed', { defaultValue: 'Could not export analytics. Please try again.' })}
+        </div>
+      )}
 
       {selectedGroupIds.length > 0 && (
         <div className="analytics-scope-note">
@@ -429,8 +514,22 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
               </div>
               <div className="sent-message-interactions-values">
                 <div>
-                  <span>{t('dashboard.charts.sent', { defaultValue: 'Sent messages' })}</span>
-                  <strong>{summary?.sent.toLocaleString() ?? '0'}</strong>
+                  <span className="receipt-metric-label">
+                    {t('analytics.sentPeople', { defaultValue: 'Sent people' })}
+                    <WidgetTooltip
+                      text={t('analytics.sentPeopleHelp', {
+                        defaultValue:
+                          'Adds the intended recipients for each send, excluding the sender. Repeat sends count again. A + means some group sizes were not recorded.',
+                      })}
+                      label="About sent people"
+                    />
+                  </span>
+                  <strong>
+                    {summary?.sentRecipients == null ||
+                    (!summary.sentRecipients && !!summary.unknownSentAudienceMessages)
+                      ? '—'
+                      : `${summary.sentRecipients.toLocaleString()}${summary.unknownSentAudienceMessages ? '+' : ''}`}
+                  </strong>
                 </div>
                 <div>
                   <span className="receipt-metric-label">

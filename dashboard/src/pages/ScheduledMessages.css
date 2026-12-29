@@ -135,6 +135,67 @@
   cursor: not-allowed;
   opacity: 0.6;
 }
+.scheduled-dates-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.scheduled-dates-header span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.scheduled-custom-dates .scheduled-hint {
+  margin: 0;
+}
+.scheduled-date-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scheduled-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.12rem 0.24rem 0.12rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--text-primary);
+  font-size: 0.79rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.scheduled-date-chip button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.scheduled-date-chip button:hover:not(:disabled) {
+  background: var(--bg-white);
+}
+.scheduled-date-chip button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.scheduled-date-chip button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
 .scheduled-save {
   justify-content: center;
 }
@@ -188,6 +249,33 @@
   flex-direction: column;
   gap: 0.65rem;
   padding: 1rem;
+}
+.scheduled-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.75rem 1rem 0;
+}
+.scheduled-status-filters button {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-white);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  text-transform: capitalize;
+  cursor: pointer;
+}
+.scheduled-status-filters button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--text-primary);
+}
+.scheduled-card-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
 }
 .scheduled-card {
   display: flex;

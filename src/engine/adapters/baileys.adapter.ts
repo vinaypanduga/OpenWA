@@ -144,6 +144,7 @@ export class BaileysAdapter implements IWhatsAppEngine {
       getOnMessageRevoked: () => this.callbacks.onMessageRevoked,
       getOnMessageEdited: () => this.callbacks.onMessageEdited,
       getOnMessageReaction: () => this.callbacks.onMessageReaction,
+      getOnPollVote: () => this.callbacks.onPollVote,
       getOnMessageAck: () => this.callbacks.onMessageAck,
       getOnMessageReceipt: () => this.callbacks.onMessageReceipt,
       getOnGroupEvent: () => this.callbacks.onGroupEvent,

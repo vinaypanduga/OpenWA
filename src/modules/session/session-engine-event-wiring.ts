@@ -193,6 +193,10 @@ export class SessionEngineEventWiring {
 
         host.messages.applyReactionQueued(id, event);
       },
+      onPollVote: (event): void => {
+        if (!host.isLiveEngine(id, engine) || !event.messageId || !event.voterId) return;
+        host.messages.applyPollVoteQueued(id, event);
+      },
       onMessageEdited: (message): void => {
         if (!host.isLiveEngine(id, engine)) return;
         if (!message.messageId) {

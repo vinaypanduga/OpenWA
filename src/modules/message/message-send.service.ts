@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException, Optional } from '@nestjs/common';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryDeepPartialEntity } from 'typeorm';
@@ -72,6 +73,16 @@ export interface SaveOutgoingMessageData {
 @Injectable()
 export class MessageSendService {
   private readonly logger = createLogger('MessageSend');
+  private readonly audienceCache = new WeakMap<
+    IWhatsAppEngine,
+    Map<
+      string,
+      {
+        expiresAt: number;
+        count: Promise<number | undefined>;
+      }
+    >
+  >();
 
   constructor(
     @InjectRepository(Message, 'data')
@@ -463,6 +474,14 @@ export class MessageSendService {
       body: `📊 ${finalDto.name}`,
       type: 'poll',
       quotedMessageId: finalDto.quotedMessageId,
+      metadata: {
+        poll: {
+          question: finalDto.name,
+          options: finalDto.options,
+          allowMultipleAnswers: finalDto.allowMultipleAnswers === true,
+          votes: {},
+        },
+      },
     });
 
     let result: MessageResult;
@@ -628,6 +647,7 @@ export class MessageSendService {
       if (!surviving) throw err;
       return surviving;
     });
+    if (saved.status === MessageStatus.SENT) await this.recordSentAudience(saved);
     this.emitPersisted(sessionId, saved);
     return saved;
   }
@@ -658,6 +678,55 @@ export class MessageSendService {
   /** Whether media this account sent is archived too — a sub-flag of the archive itself. */
   private get archiveOutboundEnabled(): boolean {
     return this.configService?.get<boolean>('chatMedia.archiveOutbound', false) === true;
+  }
+
+  /** Capture the group roster size near send time without making send success depend on it. */
+  private async recordSentAudience(message: Message): Promise<void> {
+    if (!message.chatId?.endsWith('@g.us')) return;
+    const engine = this.engines.get?.(message.sessionId);
+    if (!engine?.getGroupInfo) return;
+    let cached = this.audienceCache.get(engine);
+    if (!cached) {
+      cached = new Map();
+      this.audienceCache.set(engine, cached);
+    }
+    let entry = cached.get(message.chatId);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      if (cached.size >= 500) cached.delete(cached.keys().next().value!);
+      const lookup = Promise.resolve()
+        .then(() => engine.getGroupInfo(message.chatId))
+        .then(group => {
+          const size = new Set(group?.participants.map(participant => participant.id).filter(Boolean)).size;
+          return size ? size - 1 : undefined;
+        })
+        .catch(() => undefined);
+      const timer = new AbortController();
+      const timeout = delay(2000, undefined, { signal: timer.signal, ref: false }).catch(() => undefined);
+      entry = {
+        expiresAt: Date.now() + 30_000,
+        count: Promise.race([lookup, timeout]).finally(() => timer.abort()),
+      };
+      cached.set(message.chatId, entry);
+    }
+    const count = await entry.count;
+    if (count === undefined) return;
+    try {
+      const postgres = this.messageRepository.manager.dataSource.options.type === 'postgres';
+      await this.messageRepository
+        .createQueryBuilder()
+        .update(Message)
+        .set({
+          metadata: () =>
+            postgres
+              ? `jsonb_set(COALESCE("metadata"::jsonb, '{}'::jsonb), '{sentMemberCount}', to_jsonb(CAST(:members AS integer)))`
+              : `json_set(COALESCE("metadata", '{}'), '$.sentMemberCount', CAST(:members AS integer))`,
+        })
+        .where('id = :id', { id: message.id })
+        .setParameter('members', count)
+        .execute();
+    } catch (error) {
+      this.logger.debug('Unable to persist sent member count', { error: String(error) });
+    }
   }
 
   /**
@@ -694,6 +763,7 @@ export class MessageSendService {
     message.timestamp = result.timestamp;
     try {
       await this.messageRepository.save(message);
+      await this.recordSentAudience(message);
       // Reconcile the earlier PENDING emission with the finalized row (#906).
       this.emitPersisted(message.sessionId, message);
     } catch (persistError) {
@@ -727,7 +797,10 @@ export class MessageSendService {
         const surviving = await this.messageRepository
           .findOne({ where: { sessionId: message.sessionId, waMessageId: result.id } })
           .catch(() => null);
-        if (surviving) this.emitPersisted(message.sessionId, surviving);
+        if (surviving) {
+          await this.recordSentAudience(surviving);
+          this.emitPersisted(message.sessionId, surviving);
+        }
         void this.hookManager
           .execute(
             'message:deleted',

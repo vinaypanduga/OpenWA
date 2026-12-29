@@ -1,5 +1,5 @@
 /**
- * Escape one CSV cell for the audit-log export.
+ * Escape one CSV cell for spreadsheet exports.
  *
  * Two concerns, in order:
  * 1. Formula injection: a cell whose text begins with `=`, `+`, `-`, or `@` is evaluated as a
@@ -13,6 +13,6 @@
  */
 export function escapeCsvCell(value: unknown): string {
   let s = value === undefined || value === null ? '' : String(value);
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  if (/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

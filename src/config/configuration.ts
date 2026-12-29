@@ -121,6 +121,8 @@ export default () => ({
       datasetId: process.env.BIGQUERY_DATASET_ID || 'openwa_analytics',
       // Backward-compatible default: changing it would make an upgrade silently start a new table.
       tableId: process.env.BIGQUERY_TABLE_ID || 'message_analytics_15d',
+      // Optional independent destination for analytics grouped by exact message content.
+      messageTableId: process.env.BIGQUERY_MESSAGE_TABLE_ID || '',
       location: process.env.BIGQUERY_LOCATION || 'US',
       startAt: process.env.BIGQUERY_ANALYTICS_EXPORT_START_AT || '',
       normalSessionIds: process.env.BIGQUERY_NORMAL_SESSION_IDS || process.env.DASHBOARD_PRIMARY_ALLOWED_SESSIONS || '',

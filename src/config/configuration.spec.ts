@@ -270,6 +270,7 @@ describe('configuration stats namespace', () => {
     'BIGQUERY_PROJECT_ID',
     'BIGQUERY_DATASET_ID',
     'BIGQUERY_TABLE_ID',
+    'BIGQUERY_MESSAGE_TABLE_ID',
     'BIGQUERY_LOCATION',
     'BIGQUERY_ANALYTICS_EXPORT_START_AT',
     'BIGQUERY_NORMAL_SESSION_IDS',
@@ -302,6 +303,7 @@ describe('configuration stats namespace', () => {
       projectId: '',
       datasetId: 'openwa_analytics',
       tableId: 'message_analytics_15d',
+      messageTableId: '',
       location: 'US',
       startAt: '',
       normalSessionIds: '',
@@ -312,6 +314,7 @@ describe('configuration stats namespace', () => {
     process.env.BIGQUERY_PROJECT_ID = 'openwa-prod';
     process.env.BIGQUERY_DATASET_ID = 'reporting';
     process.env.BIGQUERY_TABLE_ID = 'message_analytics_custom';
+    process.env.BIGQUERY_MESSAGE_TABLE_ID = 'wa_message_wise_analytics';
     process.env.BIGQUERY_LOCATION = 'australia-southeast1';
     process.env.BIGQUERY_ANALYTICS_EXPORT_START_AT = '2026-09-28T00:00:00.000Z';
     process.env.BIGQUERY_NORMAL_SESSION_IDS = 'normal-1,normal-2';
@@ -321,6 +324,7 @@ describe('configuration stats namespace', () => {
       projectId: 'openwa-prod',
       datasetId: 'reporting',
       tableId: 'message_analytics_custom',
+      messageTableId: 'wa_message_wise_analytics',
       location: 'australia-southeast1',
       startAt: '2026-09-28T00:00:00.000Z',
       normalSessionIds: 'normal-1,normal-2',

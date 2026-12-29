@@ -36,6 +36,12 @@ import { renderTemplate } from '../../common/utils/template-render';
 import { EngineStatus, IWhatsAppEngine, MessageResult } from '../../engine/interfaces/whatsapp-engine.interface';
 import { resolveNonNegativeIntEnv } from '../../config/configuration';
 
+export class BulkBatchCapacityError extends BadRequestException {
+  constructor(limit: number) {
+    super(`Too many bulk batches in progress (max ${limit}); retry shortly`);
+  }
+}
+
 // Type definitions for bulk message content
 interface BulkMessageContent {
   text?: string;
@@ -306,7 +312,7 @@ export class BulkMessageService implements OnApplicationBootstrap {
     // hold an unbounded number of full message sets (base64 media included) in memory at once.
     const maxConcurrentBatches = resolveMaxConcurrentBatches();
     if (maxConcurrentBatches > 0 && this.inFlightBatches >= maxConcurrentBatches) {
-      throw new BadRequestException(`Too many bulk batches in progress (max ${maxConcurrentBatches}); retry shortly`);
+      throw new BulkBatchCapacityError(maxConcurrentBatches);
     }
     const options = {
       delayBetweenMessages: dto.options?.delayBetweenMessages ?? 3000,
@@ -891,7 +897,16 @@ export class BulkMessageService implements OnApplicationBootstrap {
                 filename: media.filename,
               },
             }
-          : undefined,
+          : content.poll
+            ? {
+                poll: {
+                  question: content.poll.name,
+                  options: content.poll.options,
+                  allowMultipleAnswers: content.poll.allowMultipleAnswers === true,
+                  votes: {},
+                },
+              }
+            : undefined,
       });
     } catch (error) {
       // Losing the dedup race to the own-send echo is no longer an error here — saveOutgoingMessage

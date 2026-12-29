@@ -344,6 +344,14 @@ export interface ReactionSender {
   timestamp: number;
 }
 
+/** Latest option selection reported for one voter on an outgoing poll message. */
+export interface PollVoteEvent {
+  messageId: string;
+  voterId: string;
+  selectedOptions: string[];
+  timestamp: number;
+}
+
 export interface MessageReaction {
   emoji: string;
   senders: ReactionSender[];
@@ -736,6 +744,8 @@ export interface EngineEventCallbacks {
   onMessageReceipt?: (receipt: MessageReceiptUpdate) => void;
   onMessageRevoked?: (message: RevokedMessage) => void;
   onMessageReaction?: (event: ReactionEvent) => void;
+  /** Fired when a participant selects, changes, or clears options on a poll. */
+  onPollVote?: (event: PollVoteEvent) => void;
   onMessageEdited?: (message: EditedMessage) => void;
   /**
    * Fired on group membership changes (join/leave), group metadata updates

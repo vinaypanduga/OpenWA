@@ -1,8 +1,9 @@
 import { Injectable, HttpException, HttpStatus, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, MoreThanOrEqual } from 'typeorm';
 import { Session, SessionStatus } from './entities/session.entity';
+import { Message, MessageDirection } from '../message/entities/message.entity';
 import { EngineFactory } from '../../engine/engine.factory';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { decideReconnect, clampNumber, type ReconnectAttemptState } from './reconnect-policy';
@@ -15,7 +16,11 @@ import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import { resolveEngineInitTimeoutMs } from '../../engine/engine-init-timeout';
 import { StatusStoreService } from '../status-store/status-store.service';
-import { IWhatsAppEngine, AccountRestriction } from '../../engine/interfaces/whatsapp-engine.interface';
+import {
+  IWhatsAppEngine,
+  AccountRestriction,
+  PollVoteEvent,
+} from '../../engine/interfaces/whatsapp-engine.interface';
 import { createLogger } from '../../common/services/logger.service';
 import { ShutdownService } from '../../common/services/shutdown.service';
 import {
@@ -741,6 +746,52 @@ export class SessionEngineLifecycle {
         action: 'status_seed_on_ready_disabled',
       });
     }
+    // Live vote_update events only cover votes received while this process is connected. Reconcile
+    // the current selections for recent stored polls after READY so reconnects/restarts do not leave
+    // BigQuery poll analytics permanently empty.
+    void this.syncRecentPollVotes(id, engine);
+  }
+
+  private async syncRecentPollVotes(id: string, engine: IWhatsAppEngine): Promise<void> {
+    const pollReader = engine as IWhatsAppEngine & {
+      getPollVotes?: (messageId: string) => Promise<PollVoteEvent[]>;
+    };
+    if (!pollReader.getPollVotes) return;
+    const since = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const polls = await this.dataSource.getRepository(Message).find({
+      select: { waMessageId: true },
+      where: {
+        sessionId: id,
+        direction: MessageDirection.OUTGOING,
+        type: 'poll',
+        createdAt: MoreThanOrEqual(since),
+      },
+      order: { createdAt: 'DESC' },
+      take: 500,
+    });
+    let votes = 0;
+    for (const poll of polls) {
+      if (!poll.waMessageId) continue;
+      try {
+        const snapshots = await pollReader.getPollVotes(poll.waMessageId);
+        for (const snapshot of snapshots) {
+          this.messages.applyPollVoteQueued(id, snapshot);
+          votes += 1;
+        }
+      } catch (error) {
+        this.logger.debug('Unable to reconcile poll votes', {
+          sessionId: id,
+          messageId: poll.waMessageId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    this.logger.debug('Recent poll vote reconciliation completed', {
+      sessionId: id,
+      polls: polls.length,
+      votes,
+      action: 'poll_vote_reconcile',
+    });
   }
 
   /**

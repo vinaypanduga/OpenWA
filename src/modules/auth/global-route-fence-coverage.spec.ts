@@ -25,6 +25,8 @@ const ALLOWLIST = new Map<string, string>([
   ['session.controller.ts :: getStats', 'scope-filters the aggregate to apiKey.allowedSessions in the service'],
   ['stats.controller.ts :: getOverview', 'scope-filters session and message totals to apiKey.allowedSessions'],
   ['stats.controller.ts :: getMessageStats', 'scope-filters every message metric to apiKey.allowedSessions'],
+  ['stats.controller.ts :: exportMessageAnalytics', 'scope-filters message export to apiKey.allowedSessions'],
+  ['stats.controller.ts :: getGroupAnalytics', 'separate controller in the same file has :sessionId in its base path'],
   // Integration instances live under :pluginId/:instanceId (not a session param), so the guard's
   // route-param fence cannot reach them. Every handler below re-scopes itself against the calling
   // key: reads resolve via sessionScopeVisible (out-of-scope ⇒ 404), writes via assertScopeWritable.

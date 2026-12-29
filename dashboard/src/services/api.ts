@@ -232,6 +232,15 @@ export interface ScheduledMessagePayload {
   maxDelaySeconds: number;
 }
 
+export interface CustomDateSchedulePayload extends Omit<
+  ScheduledMessagePayload,
+  'scheduledAt' | 'scheduleType' | 'recurrenceDays' | 'recurrenceTime'
+> {
+  dates: string[];
+  time: string;
+  timezone: string;
+}
+
 export interface ApiKey {
   id: string;
   name: string;
@@ -987,8 +996,20 @@ export const scheduledMessageApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  createCustomDates: (sessionId: string, data: CustomDateSchedulePayload) =>
+    request<ScheduledMessage[]>(`/sessions/${sessionId}/scheduled-messages/custom-dates`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   cancel: (sessionId: string, id: string) =>
     request<ScheduledMessage>(`/sessions/${sessionId}/scheduled-messages/${id}`, { method: 'DELETE' }),
+  edit: (sessionId: string, id: string, data: ScheduledMessagePayload) =>
+    request<ScheduledMessage>(`/sessions/${sessionId}/scheduled-messages/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  remove: (sessionId: string, id: string) =>
+    request<void>(`/sessions/${sessionId}/scheduled-messages/${id}/record`, { method: 'DELETE' }),
 };
 
 // =============================================================================
@@ -1442,6 +1463,30 @@ export const pluginInstancesApi = {
 
 export type StatsPeriod = '24h' | '3d' | '7d' | '30d';
 
+export interface MessageAnalyticsExportRow {
+  messageDate: string;
+  firstSentAt: string;
+  lastSentAt: string;
+  sentAt: string;
+  messageType: string;
+  messageText: string | null;
+  sentCount: number;
+  sentMemberCount: number | null;
+  deliveredCount: number;
+  readCount: number;
+  replyCount: number;
+  reactionCount: number;
+  reactionBreakdown: Array<{ emoji: string; count: number }>;
+  pollOptionVotes: Array<{ option: string; voterCount: number }>;
+  pollMemberCount: number | null;
+}
+
+function statsMessageParams(period: StatsPeriod, groupIds: readonly string[]): string {
+  const params = new URLSearchParams({ period });
+  for (const groupId of [...new Set(groupIds)].sort()) params.append('groupIds', groupId);
+  return params.toString();
+}
+
 export interface OverviewStats {
   sessions: { active: number; total: number; byStatus: Record<string, number> };
   messages: { sent: number; received: number; failed: number; today: { sent: number; received: number } };
@@ -1456,6 +1501,8 @@ export interface MessageTimeSeriesPoint {
 export interface MessageStats {
   summary: {
     sent: number;
+    sentRecipients?: number;
+    unknownSentAudienceMessages?: number;
     received: number;
     interactions: number;
     deliveredRecipients: number;
@@ -1497,9 +1544,8 @@ export interface MessageStats {
 
 export const statsApi = {
   getOverview: () => request<OverviewStats>('/stats/overview'),
-  getMessages: (period: StatsPeriod, groupIds: readonly string[] = []) => {
-    const params = new URLSearchParams({ period });
-    for (const groupId of [...new Set(groupIds)].sort()) params.append('groupIds', groupId);
-    return request<MessageStats>(`/stats/messages?${params.toString()}`);
-  },
+  getMessages: (period: StatsPeriod, groupIds: readonly string[] = []) =>
+    request<MessageStats>(`/stats/messages?${statsMessageParams(period, groupIds)}`),
+  exportMessages: (period: StatsPeriod, groupIds: readonly string[] = []) =>
+    request<MessageAnalyticsExportRow[]>(`/stats/messages/export?${statsMessageParams(period, groupIds)}`),
 };

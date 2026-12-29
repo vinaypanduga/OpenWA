@@ -106,6 +106,44 @@ describe('hydrateNames', () => {
 });
 
 describe('captureHistoryMessages', () => {
+  it('projects confirmed receipts for imported direct and group messages after history is saved', async () => {
+    const onReceipt = jest.fn();
+    const onHistoryMessages = jest.fn(async () => {
+      expect(onReceipt).not.toHaveBeenCalled();
+    });
+    const host = {
+      loadLib: () =>
+        Promise.resolve({
+          normalizeMessageContent: (content: unknown) => content,
+          getContentType: () => 'conversation',
+        }),
+      toNeutralJid: (jid: string) => jid.replace('@s.whatsapp.net', '@c.us'),
+      normalizedSelfJid: () => '42@s.whatsapp.net',
+      recordMessage: jest.fn(),
+      extractEphemeralDuration: jest.fn(),
+      getOnHistoryMessages: () => onHistoryMessages,
+      getOnMessageReceipt: () => onReceipt,
+    } as unknown as BaileysHistoryHost;
+    const sent = (id: string, remoteJid: string, status: number): WAMessage => ({
+      key: { id, remoteJid, fromMe: true },
+      message: { conversation: 'test' },
+      messageTimestamp: 1_700_000_000,
+      status,
+    });
+    await new BaileysHistory(host).captureHistoryMessages([
+      sent('direct', '123@s.whatsapp.net', 4),
+      sent('group-without-member-receipts', '123@g.us', 4),
+      {
+        ...sent('group', '123@g.us', 2),
+        userReceipt: [{ userJid: '456@s.whatsapp.net', readTimestamp: 1_700_000_001 }],
+      },
+    ]);
+    expect(onReceipt.mock.calls).toEqual([
+      [{ messageId: 'direct', deliveredTo: ['123@c.us'], readBy: ['123@c.us'] }],
+      [{ messageId: 'group', deliveredTo: ['456@c.us'], readBy: ['456@c.us'] }],
+    ]);
+  });
+
   it('projects a large reconnect history in bounded sequential batches', async () => {
     let active = 0;
     let peakActive = 0;

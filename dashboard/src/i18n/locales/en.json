@@ -229,6 +229,9 @@
     "loadError": "Failed to load data",
     "charts": {
       "title": "Message Analytics",
+      "export": "Export CSV",
+      "exporting": "Exporting…",
+      "exportFailed": "Could not export analytics. Please try again.",
       "period": {
         "24h": "24 hours",
         "3d": "3 days",

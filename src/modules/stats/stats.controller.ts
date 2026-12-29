@@ -1,4 +1,15 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBody, ApiParam, ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MessageStatsResponseDto, OverviewStatsResponseDto, SessionStatsResponseDto } from './dto/stats-response.dto';
 import { StatsService } from './stats.service';
@@ -45,6 +56,16 @@ export class StatsController {
     const sessionIds = this.analyticsSessionScope(apiKey);
     const groupIds = [...(query.groupIds ?? []), ...(query.groupId ? [query.groupId] : [])];
     return this.statsService.getMessageStats(query.period || '24h', groupIds.length ? groupIds : undefined, sessionIds);
+  }
+
+  @Get('messages/export')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Get daily outgoing message analytics for dashboard export' })
+  @ApiResponse({ status: 200, description: 'Message-wise analytics for the requested period and group filters.' })
+  async exportMessageAnalytics(@Query() query: StatsQueryDto, @CurrentApiKey() apiKey?: ApiKey) {
+    const sessionIds = this.analyticsSessionScope(apiKey);
+    const groupIds = [...(query.groupIds ?? []), ...(query.groupId ? [query.groupId] : [])];
+    return this.statsService.getIndividualMessageAnalytics(query.period || '24h', sessionIds, groupIds);
   }
 
   @Get('sessions/:sessionId')

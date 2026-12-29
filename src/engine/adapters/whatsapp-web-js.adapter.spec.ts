@@ -3139,6 +3139,39 @@ describe('WhatsAppWebJsAdapter message_reaction (id resolution across WA Web bui
   });
 });
 
+describe('WhatsAppWebJsAdapter vote_update', () => {
+  it('maps a poll vote to the neutral callback without exposing engine option ids', () => {
+    const adapter = new WhatsAppWebJsAdapter({
+      sessionId: 'sess-poll-vote-test',
+      sessionDataPath: './data/sessions',
+      puppeteer: {},
+    });
+    const client = Object.assign(new EventEmitter(), {
+      info: { wid: { _serialized: 'me@c.us', user: '628123' }, pushname: 'Tester' },
+      getState: jest.fn().mockResolvedValue(WAState.CONNECTED),
+      pupPage: { evaluate: jest.fn().mockResolvedValue(true) },
+    });
+    (adapter as unknown as { client: unknown }).client = client;
+    const onPollVote = jest.fn();
+    (adapter as unknown as { callbacks: unknown }).callbacks = { onPollVote };
+    (adapter as unknown as { setupEventHandlers: () => void }).setupEventHandlers();
+
+    client.emit('vote_update', {
+      voter: { _serialized: 'member@c.us' },
+      selectedOptions: [{ name: 'Option B', localId: 2 }],
+      interractedAtTs: 1_700_000_000_000,
+      parentMessage: { id: { _serialized: 'POLL_MESSAGE' } },
+    });
+
+    expect(onPollVote).toHaveBeenCalledWith({
+      messageId: 'POLL_MESSAGE',
+      voterId: 'member@c.us',
+      selectedOptions: ['Option B'],
+      timestamp: 1_700_000_000,
+    });
+  });
+});
+
 describe('WhatsAppWebJsAdapter message_revoke_everyone (forwards the original deleted id as revokedId)', () => {
   const wireRevokeHandler = (): { onMessageRevoked: jest.Mock; client: EventEmitter } => {
     const adapter = new WhatsAppWebJsAdapter({

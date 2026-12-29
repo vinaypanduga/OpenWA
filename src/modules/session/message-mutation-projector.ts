@@ -1,11 +1,12 @@
 import { Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm';
+import { createHash } from 'node:crypto';
 import { Message } from '../message/entities/message.entity';
 import { KeyedMutationQueue } from '../../common/utils/keyed-mutation-queue';
 import { LoggerService } from '../../common/services/logger.service';
 import { EventsGateway } from '../events/events.gateway';
 import { WebhookService } from '../webhook/webhook.service';
-import { ReactionEvent, EditedMessage } from '../../engine/interfaces/whatsapp-engine.interface';
+import { ReactionEvent, EditedMessage, PollVoteEvent } from '../../engine/interfaces/whatsapp-engine.interface';
 
 /**
  * Applies stored-message mutations — reactions, inbound edits, REST outbound-edit echoes — behind
@@ -30,6 +31,11 @@ export class MessageMutationProjector {
    */
   applyReactionQueued(id: string, event: ReactionEvent): void {
     this.enqueueMessageMutation(id, event.messageId, () => this.applyReaction(id, event));
+  }
+
+  /** Queue a poll vote snapshot; a later selection from the same voter replaces the earlier one. */
+  applyPollVoteQueued(id: string, event: PollVoteEvent): void {
+    this.enqueueMessageMutation(id, event.messageId, () => this.applyPollVote(id, event));
   }
 
   /**
@@ -94,6 +100,48 @@ export class MessageMutationProjector {
       void this.webhookService.dispatch(id, 'message.reaction', payload);
     } catch (err) {
       this.logger.error(`Failed to update message reaction: ${event.messageId}`, String(err));
+    }
+  }
+
+  private async applyPollVote(id: string, event: PollVoteEvent): Promise<void> {
+    try {
+      if (!event.messageId || !event.voterId) return;
+      const msg = await this.messageRepository.findOne({
+        where: { sessionId: id, waMessageId: event.messageId, type: 'poll' },
+      });
+      if (!msg) return;
+
+      const metadata = msg.metadata || {};
+      const poll =
+        metadata.poll && typeof metadata.poll === 'object'
+          ? ({ ...(metadata.poll as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const configuredOptions = Array.isArray(poll.options)
+        ? poll.options.filter((option): option is string => typeof option === 'string')
+        : [];
+      const selectedOptions = [
+        ...new Set(
+          event.selectedOptions
+            .map(option => option.trim())
+            .filter(option => option && (!configuredOptions.length || configuredOptions.includes(option))),
+        ),
+      ];
+      const votes =
+        poll.votes && typeof poll.votes === 'object'
+          ? ({ ...(poll.votes as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const voterKey = createHash('sha256').update(event.voterId).digest('hex');
+      if (selectedOptions.length) votes[voterKey] = selectedOptions;
+      else delete votes[voterKey];
+      poll.votes = votes;
+      poll.lastVoteAt = event.timestamp;
+      metadata.poll = poll;
+      await this.messageRepository.update(
+        { id: msg.id },
+        { metadata: metadata as QueryDeepPartialEntity<Record<string, unknown>> },
+      );
+    } catch (err) {
+      this.logger.error(`Failed to update poll vote: ${event.messageId}`, String(err));
     }
   }
 

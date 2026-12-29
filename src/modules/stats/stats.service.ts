@@ -1,10 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Session, SessionStatus } from '../session/entities/session.entity';
 import { Message, MessageDirection, MessageStatus } from '../message/entities/message.entity';
 import { CacheService } from '../../common/cache';
+import { recipientSet } from '../message/receipt-recipients';
+import { isIndividualWid } from '../../engine/identity/wa-id';
 
 /**
  * SQL for the time-series timestamp bucket, per DB dialect. SQLite has strftime(); Postgres has
@@ -64,6 +66,8 @@ export interface TimeSeriesPoint {
 
 export interface MessageAnalyticsSummary {
   sent: number;
+  sentRecipients?: number;
+  unknownSentAudienceMessages?: number;
   received: number;
   interactions: number;
   deliveredRecipients: number;
@@ -118,6 +122,25 @@ export interface GroupAnalytics {
   days: number;
   groupIds: string[];
   analytics: MessageStats;
+}
+
+export interface IndividualMessageAnalytics {
+  messageDate: string;
+  firstSentAt: string;
+  lastSentAt: string;
+  sentAt: string;
+  sentMemberCount: number | null;
+  replyCount: number;
+  messageType: string;
+  messageText: string | null;
+  sentCount: number;
+  deliveredCount: number;
+  readCount: number;
+  reactedMessages: number;
+  reactionCount: number;
+  reactionBreakdown: Array<{ emoji: string; count: number }>;
+  pollOptionVotes: Array<{ option: string; voterCount: number }>;
+  pollMemberCount: number | null;
 }
 
 export interface SessionStats {
@@ -311,6 +334,240 @@ export class StatsService {
     return this.loadMessageStatsRange(since, until, 'day', [...new Set(groupIds)], [...new Set(sessionIds)]);
   }
 
+  /**
+   * Aggregate exact duplicate outgoing content across every destination without exposing chat/group
+   * identifiers. Delivery/read/reaction counts are additive per sent copy. Poll votes contain only
+   * option totals; hashed voter keys stored locally are never returned.
+   */
+  async getIndividualMessageAnalyticsForRange(
+    since: Date,
+    until: Date,
+    sessionIds: readonly string[] = [],
+    groupIds: readonly string[] = [],
+  ): Promise<IndividualMessageAnalytics[]> {
+    if (!Number.isFinite(since.getTime()) || !Number.isFinite(until.getTime()) || since >= until) {
+      throw new RangeError('Analytics range must have valid dates with since before until');
+    }
+    const normalizedSessionIds = [...new Set(sessionIds)];
+    const normalizedGroupIds = [...new Set(groupIds)];
+    const query = this.messageRepo
+      .createQueryBuilder('m')
+      .select([
+        'm.type',
+        'm.body',
+        'm.metadata',
+        'm.deliveryCount',
+        'm.readCount',
+        'm.reactionCount',
+        'm.timestamp',
+        'm.createdAt',
+        'm.sessionId',
+        'm.chatId',
+        'm.waMessageId',
+        'm.from',
+      ])
+      .addSelect('m.deliveredTo')
+      .addSelect('m.readBy')
+      .where('m.direction = :direction', { direction: MessageDirection.OUTGOING })
+      .andWhere('m.status NOT IN (:...excluded)', { excluded: [MessageStatus.PENDING, MessageStatus.FAILED] })
+      .andWhere(
+        `((m.timestamp >= :sinceSeconds AND m.timestamp < :untilSeconds)
+        OR ((m.timestamp IS NULL OR m.timestamp <= 0) AND m.createdAt >= :since AND m.createdAt < :until))`,
+        {
+          sinceSeconds: Math.ceil(since.getTime() / 1000),
+          untilSeconds: Math.ceil(until.getTime() / 1000),
+          since,
+          until,
+        },
+      );
+    if (normalizedSessionIds.length)
+      query.andWhere('m.sessionId IN (:...sessionIds)', { sessionIds: normalizedSessionIds });
+    if (normalizedGroupIds.length) query.andWhere('m.chatId IN (:...groupIds)', { groupIds: normalizedGroupIds });
+    const messages = await query.getMany();
+    const receiptSessionIds = [
+      ...new Set(messages.filter(m => m.deliveredTo?.length || m.readBy?.length).map(m => m.sessionId)),
+    ];
+    const senderPhones = new Map<string, string | null>();
+    for (let i = 0; i < receiptSessionIds.length; i += 400) {
+      const sessions = await this.sessionRepo.find({
+        where: { id: In(receiptSessionIds.slice(i, i + 400)) },
+        select: { id: true, phone: true },
+      });
+      for (const session of sessions) senderPhones.set(session.id, session.phone);
+    }
+
+    const replyCounts = new Map<string, number>();
+    const messageKey = (session: string, chat: string, id: string) => JSON.stringify([session, chat, id]);
+    if (messages.some(message => message.waMessageId)) {
+      const quotedId =
+        this.dataDbType === 'postgres'
+          ? `CAST(m.metadata AS jsonb) #>> '{quotedMessage,id}'`
+          : `json_extract(m.metadata, '$.quotedMessage.id')`;
+      const replies = this.messageRepo
+        .createQueryBuilder('m')
+        .select('m.sessionId', 'session')
+        .addSelect('m.chatId', 'chat')
+        .addSelect(quotedId, 'quoted_id')
+        .addSelect('COUNT(*)', 'count')
+        .where('m.direction = :direction', { direction: MessageDirection.INCOMING })
+        .andWhere('m.createdAt >= :since AND m.createdAt < :until', { since, until })
+        .andWhere(`(${quotedId}) IS NOT NULL`)
+        .groupBy('m.sessionId')
+        .addGroupBy('m.chatId')
+        .addGroupBy(quotedId);
+      if (normalizedSessionIds.length)
+        replies.andWhere('m.sessionId IN (:...sessionIds)', { sessionIds: normalizedSessionIds });
+      if (normalizedGroupIds.length) replies.andWhere('m.chatId IN (:...groupIds)', { groupIds: normalizedGroupIds });
+      for (const reply of await replies.getRawMany<{
+        session: string;
+        chat: string;
+        quoted_id: string;
+        count: string;
+      }>()) {
+        replyCounts.set(messageKey(reply.session, reply.chat, reply.quoted_id), Number(reply.count));
+      }
+    }
+
+    const aggregates = new Map<
+      string,
+      Omit<IndividualMessageAnalytics, 'sentAt' | 'firstSentAt' | 'lastSentAt' | 'pollMemberCount'> & {
+        first: number;
+        last: number;
+        pollVotes: Map<string, number>;
+        pollVoters: Set<string>;
+        pollOptions: string[];
+        reactions: Map<string, number>;
+      }
+    >();
+    const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', dateStyle: 'short' });
+    for (const message of messages) {
+      const timestamp = Number(message.timestamp);
+      const sentAt = timestamp > 0 ? timestamp * 1000 : message.createdAt.getTime();
+      const messageDate = dayFormat.format(sentAt);
+      const metadata = message.metadata && typeof message.metadata === 'object' ? message.metadata : {};
+      const poll =
+        message.type === 'poll' && metadata.poll && typeof metadata.poll === 'object'
+          ? (metadata.poll as Record<string, unknown>)
+          : undefined;
+      const pollOptions = Array.isArray(poll?.options)
+        ? poll.options
+            .map(String)
+            .map(option => option.trim())
+            .filter(Boolean)
+        : [];
+      const pollQuestion = typeof poll?.question === 'string' ? poll.question.trim() : '';
+      const messageText = pollQuestion || message.body?.trim() || '' || null;
+      const key = JSON.stringify([messageDate, message.type || 'unknown', messageText, pollOptions]);
+      let aggregate = aggregates.get(key);
+      if (!aggregate) {
+        aggregate = {
+          messageDate,
+          first: sentAt,
+          last: sentAt,
+          sentMemberCount: 0,
+          replyCount: 0,
+          messageType: message.type || 'unknown',
+          messageText,
+          sentCount: 0,
+          deliveredCount: 0,
+          readCount: 0,
+          reactedMessages: 0,
+          reactionCount: 0,
+          reactionBreakdown: [],
+          pollOptionVotes: [],
+          pollVotes: new Map(pollOptions.map(option => [option, 0])),
+          pollVoters: new Set(),
+          pollOptions,
+          reactions: new Map(),
+        };
+        aggregates.set(key, aggregate);
+      }
+      aggregate.first = Math.min(aggregate.first, sentAt);
+      aggregate.last = Math.max(aggregate.last, sentAt);
+      const snapshot = metadata.sentMemberCount;
+      const members =
+        typeof snapshot === 'number' && Number.isSafeInteger(snapshot) && snapshot >= 0
+          ? snapshot
+          : /@(?:c\.us|s\.whatsapp\.net|lid)$/.test(message.chatId)
+            ? 1
+            : null;
+      aggregate.sentMemberCount =
+        aggregate.sentMemberCount === null || members === null ? null : aggregate.sentMemberCount + members;
+      if (message.waMessageId)
+        aggregate.replyCount +=
+          replyCounts.get(messageKey(message.sessionId, message.chatId, message.waMessageId)) ?? 0;
+      aggregate.sentCount += 1;
+      const recordedDelivered = receiptMembers(message.deliveredTo);
+      const recordedReads = receiptMembers(message.readBy);
+      const senderPhone = senderPhones.get(message.sessionId);
+      const readCount = recordedReads.length
+        ? recipientSet(recordedReads, message.chatId, message.from, senderPhone).size
+        : (message.readCount ?? 0);
+      const deliveredCount =
+        recordedDelivered.length || recordedReads.length
+          ? recipientSet([...recordedDelivered, ...recordedReads], message.chatId, message.from, senderPhone).size
+          : (message.deliveryCount ?? 0);
+      aggregate.deliveredCount += isIndividualWid(message.chatId) ? Math.min(1, deliveredCount) : deliveredCount;
+      aggregate.readCount += isIndividualWid(message.chatId) ? Math.min(1, readCount) : readCount;
+      aggregate.reactionCount += message.reactionCount ?? 0;
+      if ((message.reactionCount ?? 0) > 0) aggregate.reactedMessages += 1;
+      const reactions =
+        metadata.reactions && typeof metadata.reactions === 'object'
+          ? (metadata.reactions as Record<string, unknown>)
+          : {};
+      for (const emoji of Object.values(reactions)) {
+        if (typeof emoji === 'string' && emoji) {
+          aggregate.reactions.set(emoji, (aggregate.reactions.get(emoji) ?? 0) + 1);
+        }
+      }
+
+      const votes = poll?.votes && typeof poll.votes === 'object' ? (poll.votes as Record<string, unknown>) : {};
+      for (const [voter, selected] of Object.entries(votes)) {
+        if (!Array.isArray(selected)) continue;
+        const options = new Set(
+          selected.filter((value): value is string => typeof value === 'string' && !!value.trim()),
+        );
+        if (options.size) aggregate.pollVoters.add(voter);
+        for (const option of options) {
+          aggregate.pollVotes.set(option, (aggregate.pollVotes.get(option) ?? 0) + 1);
+        }
+      }
+    }
+
+    return [...aggregates.values()]
+      .map(({ pollVotes, pollVoters, pollOptions, reactions, first, last, ...aggregate }) => ({
+        ...aggregate,
+        firstSentAt: new Date(first).toISOString(),
+        lastSentAt: new Date(last).toISOString(),
+        sentAt: new Date(first + (last - first) / 2).toISOString(),
+        pollMemberCount: aggregate.messageType === 'poll' ? pollVoters.size : null,
+        reactionBreakdown: [...reactions.entries()]
+          .map(([emoji, count]) => ({ emoji, count }))
+          .sort((left, right) => right.count - left.count || left.emoji.localeCompare(right.emoji)),
+        pollOptionVotes: [
+          ...pollOptions.map(option => ({ option, voterCount: pollVotes.get(option) ?? 0 })),
+          ...[...pollVotes.entries()]
+            .filter(([option]) => !pollOptions.includes(option))
+            .map(([option, voterCount]) => ({ option, voterCount })),
+        ],
+      }))
+      .sort(
+        (left, right) =>
+          right.sentCount - left.sentCount ||
+          left.messageType.localeCompare(right.messageType) ||
+          (left.messageText ?? '').localeCompare(right.messageText ?? ''),
+      );
+  }
+
+  getIndividualMessageAnalytics(
+    period: '24h' | '3d' | '7d' | '30d',
+    sessionIds: readonly string[] = [],
+    groupIds: readonly string[] = [],
+  ): Promise<IndividualMessageAnalytics[]> {
+    const until = new Date();
+    return this.getIndividualMessageAnalyticsForRange(this.getPeriodStart(period, until), until, sessionIds, groupIds);
+  }
+
   async getGroupAnalytics(sessionId: string, groupIds: readonly string[], days: number): Promise<GroupAnalytics> {
     if (!Number.isInteger(days) || days < 1 || days > 90) {
       throw new RangeError('Analytics days must be an integer from 1 to 90');
@@ -420,9 +677,25 @@ export class StatsService {
     // One bounded aggregate supplies the analytics KPI cards. An interaction is one distinct
     // session-and-chat pair with recorded inbound or outbound activity in the period; unlike raw
     // message volume this answers "how many conversations did we engage with?".
+    const memberValue =
+      this.dataDbType === 'postgres'
+        ? `CASE WHEN jsonb_typeof(CAST(m.metadata AS jsonb) -> 'sentMemberCount') = 'number'
+          THEN CAST(CAST(m.metadata AS jsonb) ->> 'sentMemberCount' AS NUMERIC) END`
+        : `CASE WHEN json_type(m.metadata, '$.sentMemberCount') IN ('integer', 'real')
+          THEN json_extract(m.metadata, '$.sentMemberCount') END`;
+    const intendedRecipients = `COALESCE(
+      CASE WHEN (${memberValue}) >= 0 THEN (${memberValue}) END,
+      CASE WHEN m.chatId LIKE '%@c.us' OR m.chatId LIKE '%@s.whatsapp.net' OR m.chatId LIKE '%@lid' THEN 1 END
+    )`;
+    const wasSent = `m.direction = 'outgoing' AND m.status NOT IN ('pending', 'failed')`;
     const summaryQuery = this.messageRepo
       .createQueryBuilder('m')
       .select(`SUM(CASE WHEN m.direction = 'outgoing' THEN 1 ELSE 0 END)`, 'sent')
+      .addSelect(`SUM(CASE WHEN ${wasSent} THEN ${intendedRecipients} END)`, 'sentRecipients')
+      .addSelect(
+        `SUM(CASE WHEN ${wasSent} AND (${intendedRecipients}) IS NULL THEN 1 ELSE 0 END)`,
+        'unknownSentAudienceMessages',
+      )
       .addSelect(`SUM(CASE WHEN m.direction = 'incoming' THEN 1 ELSE 0 END)`, 'received')
       .addSelect(`SUM(CASE WHEN m.direction = 'outgoing' AND m.reactionCount > 0 THEN 1 ELSE 0 END)`, 'reactedMessages')
       .addSelect(`SUM(CASE WHEN m.direction = 'outgoing' THEN m.reactionCount ELSE 0 END)`, 'emojiReactions')
@@ -437,6 +710,8 @@ export class StatsService {
       summaryQuery.andWhere('m.sessionId IN (:...summarySessionIds)', { summarySessionIds: sessionIds });
     const summaryRaw = await summaryQuery.getRawOne<{
       sent: string;
+      sentRecipients: string;
+      unknownSentAudienceMessages: string;
       received: string;
       interactions: string;
       reactedMessages: string;
@@ -459,6 +734,8 @@ export class StatsService {
 
     const summary: MessageAnalyticsSummary = {
       sent: parseInt(summaryRaw?.sent || '0'),
+      sentRecipients: Number(summaryRaw?.sentRecipients ?? 0),
+      unknownSentAudienceMessages: Number(summaryRaw?.unknownSentAudienceMessages ?? 0),
       received: parseInt(summaryRaw?.received || '0'),
       interactions: parseInt(summaryRaw?.interactions || '0'),
       deliveredRecipients: summaryReceiptTotals.delivered,
@@ -670,6 +947,9 @@ export class StatsService {
       .addSelect('m.type', 'type')
       .addSelect('m.deliveredTo', 'deliveredTo')
       .addSelect('m.readBy', 'readBy')
+      .addSelect('m.from', 'sender')
+      .leftJoin(Session, 'receiptSession', 'receiptSession.id = m.sessionId')
+      .addSelect('receiptSession.phone', 'senderPhone')
       // Keep the by-type receipt rows aligned with the byType aggregation without selecting body
       // or metadata payloads (which can contain large inline media). Summary/chat audiences still
       // include every receipt-bearing outgoing row.
@@ -692,6 +972,8 @@ export class StatsService {
       type: string | null;
       deliveredTo: unknown;
       readBy: unknown;
+      sender: string;
+      senderPhone: string | null;
       hasContent: number | string | boolean;
     }>();
     const byChat = new Map<string, ReceiptAudience>();
@@ -702,14 +984,16 @@ export class StatsService {
         chat = { delivered: new Set(), read: new Set() };
         byChat.set(row.chatId, chat);
       }
-      for (const member of receiptMembers(row.deliveredTo)) {
-        chat.delivered.add(member);
-      }
-      for (const member of receiptMembers(row.readBy)) {
-        // A read proves delivery even if an upstream snapshot omitted its delivery list.
-        chat.read.add(member);
-        chat.delivered.add(member);
-      }
+      const readMembers = receiptMembers(row.readBy);
+      const read = recipientSet(readMembers, row.chatId, row.sender, row.senderPhone);
+      const delivered = recipientSet(
+        [...receiptMembers(row.deliveredTo), ...readMembers],
+        row.chatId,
+        row.sender,
+        row.senderPhone,
+      );
+      for (const member of delivered) chat.delivered.add(member);
+      for (const member of read) chat.read.add(member);
 
       if (row.hasContent === false || row.hasContent === 0 || row.hasContent === '0') continue;
       const type = row.type || 'unknown';
@@ -723,11 +1007,8 @@ export class StatsService {
         typedChat = { delivered: new Set(), read: new Set() };
         chatsForType.set(row.chatId, typedChat);
       }
-      for (const member of receiptMembers(row.deliveredTo)) typedChat.delivered.add(member);
-      for (const member of receiptMembers(row.readBy)) {
-        typedChat.read.add(member);
-        typedChat.delivered.add(member);
-      }
+      for (const member of delivered) typedChat.delivered.add(member);
+      for (const member of read) typedChat.read.add(member);
     }
     return { byChat, byTypeAndChat };
   }
@@ -821,8 +1102,7 @@ export class StatsService {
     };
   }
 
-  private getPeriodStart(period: '24h' | '3d' | '7d' | '30d'): Date {
-    const now = new Date();
+  private getPeriodStart(period: '24h' | '3d' | '7d' | '30d', now = new Date()): Date {
     switch (period) {
       case '24h':
         return new Date(now.getTime() - 24 * 60 * 60 * 1000);

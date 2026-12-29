@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   ArrayNotEmpty,
   ArrayMaxSize,
@@ -197,6 +197,33 @@ export class CreateScheduledMessageDto {
   @Min(1)
   @Max(MAX_DELAY_SECONDS)
   maxDelaySeconds?: number;
+}
+
+export class CreateCustomDateSchedulesDto extends OmitType(CreateScheduledMessageDto, [
+  'scheduledAt',
+  'scheduleType',
+  'recurrenceDays',
+  'recurrenceTime',
+  'timezone',
+] as const) {
+  @ApiProperty({ type: [String], example: ['2027-01-05', '2027-01-12'], maxItems: 30 })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(30)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { each: true })
+  dates!: string[];
+
+  @ApiProperty({ example: '10:00' })
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  time!: string;
+
+  @ApiProperty({ example: 'Asia/Kolkata' })
+  @IsString()
+  @MaxLength(100)
+  timezone!: string;
 }
 
 export class ScheduledMessageResponseDto {

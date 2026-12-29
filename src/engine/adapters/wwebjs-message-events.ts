@@ -233,6 +233,25 @@ export function registerWwebjsMessageEvents(client: Client, host: WwebjsEngineHo
     }
   });
 
+  client.on('vote_update', vote => {
+    try {
+      const parentId = vote.parentMessage?.id as unknown as SerializedWid | undefined;
+      const parentMsgKey = (vote as unknown as { parentMsgKey?: SerializedWid }).parentMsgKey;
+      const voter = vote.voter as unknown as SerializedWid | string | undefined;
+      const selectedOptions = (vote.selectedOptions as unknown as Array<{ name?: unknown }>)
+        .map(option => (typeof option.name === 'string' ? option.name.trim() : ''))
+        .filter(Boolean);
+      host.getCallbacks().onPollVote?.({
+        messageId: parentId?._serialized ?? parentId?.$1 ?? parentMsgKey?._serialized ?? parentMsgKey?.$1 ?? '',
+        voterId: typeof voter === 'string' ? voter : (voter?._serialized ?? voter?.$1 ?? ''),
+        selectedOptions,
+        timestamp: Math.floor(vote.interractedAtTs / 1000),
+      });
+    } catch (error) {
+      host.logger.error('Error processing vote_update', String(error));
+    }
+  });
+
   client.on('message_edit', (message, newBody) => {
     try {
       // whatsapp-web.js keeps `message.timestamp` at the ORIGINAL creation time. Consumers need

@@ -1,6 +1,7 @@
-import { Repository } from 'typeorm';
+import { NotFoundException } from '@nestjs/common';
+import { Not, Repository } from 'typeorm';
 import { CustomGroupService } from '../custom-group/custom-group.service';
-import { BulkMessageService } from '../message/bulk-message.service';
+import { BulkBatchCapacityError, BulkMessageService } from '../message/bulk-message.service';
 import { BatchStatus } from '../message/entities/message-batch.entity';
 import {
   ScheduledMessage,
@@ -15,8 +16,10 @@ describe('ScheduledMessageService recurrence', () => {
   const repository = {
     create: jest.fn((value: Partial<ScheduledMessage>) => value as ScheduledMessage),
     save: jest.fn((value: ScheduledMessage) => Promise.resolve(value)),
-    update: jest.fn(() => Promise.resolve({ affected: 1 })),
+    update: jest.fn((_criteria: unknown, _values: unknown) => Promise.resolve({ affected: 1 })),
     find: jest.fn(),
+    findOne: jest.fn(),
+    delete: jest.fn(),
   };
   const customGroups = { findOne: jest.fn(() => Promise.resolve({ groupIds: ['group-1@g.us'] })) };
   const bulkMessages = {
@@ -30,6 +33,7 @@ describe('ScheduledMessageService recurrence', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    repository.findOne.mockImplementation(({ where }) => Promise.resolve(scheduledMessage(where)));
     jest.useFakeTimers().setSystemTime(new Date('2026-09-07T05:00:00.000Z'));
     engines = new EngineRegistry();
     engines.set('session-1', { getStatus: jest.fn(() => EngineStatus.READY) } as unknown as IWhatsAppEngine);
@@ -43,6 +47,41 @@ describe('ScheduledMessageService recurrence', () => {
   });
 
   afterEach(() => jest.useRealTimers());
+
+  it('edits a pending campaign without resetting its run history or jitter', async () => {
+    const schedule = scheduledMessage({ runCount: 2 });
+    repository.findOne.mockResolvedValueOnce(schedule).mockResolvedValueOnce({ ...schedule, name: 'Edited' });
+    await expect(
+      service.edit(schedule.sessionId, schedule.id, {
+        name: 'Edited',
+        customGroupId: schedule.customGroupId,
+        messageType: 'text',
+        content: { text: 'New text' },
+        scheduledAt: '2026-09-08T05:00:00Z',
+      }),
+    ).resolves.toMatchObject({ name: 'Edited', runCount: 2 });
+    expect(repository.update).toHaveBeenCalledWith(
+      { id: schedule.id, sessionId: schedule.sessionId, status: ScheduledMessageStatus.PENDING, runCount: 2 },
+      expect.objectContaining({ content: { text: 'New text' } }),
+    );
+    expect(repository.update.mock.calls[0]?.[1]).not.toHaveProperty('runCount');
+    expect(repository.update.mock.calls[0]?.[1]).not.toHaveProperty('minDelaySeconds');
+  });
+
+  it('deletes a non-processing schedule only inside its session', async () => {
+    repository.delete.mockResolvedValueOnce({ affected: 1 });
+    await expect(service.remove('session-1', 'schedule-1')).resolves.toBeUndefined();
+    expect(repository.delete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'schedule-1',
+        sessionId: 'session-1',
+        status: Not(ScheduledMessageStatus.PROCESSING),
+      }),
+    );
+    repository.delete.mockResolvedValueOnce({ affected: 0 });
+    repository.findOne.mockResolvedValueOnce(scheduledMessage({ status: ScheduledMessageStatus.PROCESSING }));
+    await expect(service.remove('session-1', 'schedule-1')).rejects.toThrow('after its current send finishes');
+  });
 
   it('keeps due schedules pending when all bulk slots are occupied', async () => {
     repository.find
@@ -67,7 +106,7 @@ describe('ScheduledMessageService recurrence', () => {
 
     expect(repository.update).toHaveBeenCalledTimes(1);
     expect(repository.update).toHaveBeenCalledWith(
-      { id: 'due-2', status: ScheduledMessageStatus.PENDING },
+      expect.objectContaining({ id: 'due-2', status: ScheduledMessageStatus.PENDING }),
       expect.objectContaining({ status: ScheduledMessageStatus.PROCESSING }),
     );
     expect(bulkMessages.createBatch).toHaveBeenCalledTimes(1);
@@ -94,7 +133,7 @@ describe('ScheduledMessageService recurrence', () => {
     await (service as unknown as { tick(): Promise<void> }).tick();
 
     expect(repository.update).toHaveBeenCalledWith(
-      { id: due.id, status: ScheduledMessageStatus.PENDING },
+      expect.objectContaining({ id: due.id, status: ScheduledMessageStatus.PENDING }),
       expect.objectContaining({ status: ScheduledMessageStatus.PROCESSING }),
     );
     expect(bulkMessages.createBatch).toHaveBeenCalledTimes(1);
@@ -137,10 +176,64 @@ describe('ScheduledMessageService recurrence', () => {
 
     expect(repository.update).toHaveBeenCalledTimes(1);
     expect(repository.update).toHaveBeenCalledWith(
-      { id: 'oldest', status: ScheduledMessageStatus.PENDING },
+      expect.objectContaining({ id: 'oldest', status: ScheduledMessageStatus.PENDING }),
       expect.any(Object),
     );
     expect(bulkMessages.createBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([BatchStatus.COMPLETED, BatchStatus.FAILED])(
+    'runs both simultaneous schedules in order after the first batch becomes %s',
+    async terminal => {
+      const first = scheduledMessage({ id: 'first' });
+      const second = scheduledMessage({ id: 'second' });
+      const firstActive = { ...first, status: ScheduledMessageStatus.PROCESSING, batchId: 'scheduled_first_1' };
+      bulkMessages.hasBatchCapacity.mockReturnValue(true);
+      bulkMessages.getBatchSummary
+        .mockResolvedValueOnce({ status: BatchStatus.PROCESSING })
+        .mockResolvedValueOnce({ status: terminal });
+      repository.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([first, second])
+        .mockResolvedValueOnce([firstActive])
+        .mockResolvedValueOnce([firstActive])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([firstActive])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([second])
+        .mockResolvedValueOnce([]);
+      const tick = () => (service as unknown as { tick(): Promise<void> }).tick();
+
+      await tick();
+      expect(bulkMessages.createBatch).toHaveBeenCalledTimes(1);
+      await tick();
+      expect(bulkMessages.createBatch).toHaveBeenCalledTimes(1);
+      expect(repository.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: first.id, status: ScheduledMessageStatus.PROCESSING }),
+        expect.objectContaining({ status: terminal }),
+      );
+      await tick();
+      expect(bulkMessages.createBatch.mock.calls.map(call => call[1].batchId)).toEqual([
+        'scheduled_first_1',
+        'scheduled_second_1',
+      ]);
+      for (const [, batch, options] of bulkMessages.createBatch.mock.calls) {
+        expect(batch.options).toMatchObject({ minDelayBetweenMessages: 2000, maxDelayBetweenMessages: 10000 });
+        expect(options).toMatchObject({ delayBeforeFirstMessage: true });
+      }
+    },
+  );
+
+  it('puts a schedule back in the queue when the last bulk slot is taken during startup', async () => {
+    bulkMessages.createBatch.mockRejectedValueOnce(new BulkBatchCapacityError(1));
+    const schedule = scheduledMessage();
+    await expect(
+      (service as unknown as { start(value: ScheduledMessage): Promise<boolean> }).start(schedule),
+    ).resolves.toBe(false);
+    expect(repository.update).toHaveBeenLastCalledWith(
+      { id: schedule.id, status: ScheduledMessageStatus.PROCESSING },
+      expect.objectContaining({ status: ScheduledMessageStatus.PENDING, batchId: null }),
+    );
   });
 
   it('requires at least one second of jitter for scheduled messages', async () => {
@@ -250,12 +343,56 @@ describe('ScheduledMessageService recurrence', () => {
     await reconcile(schedule);
 
     expect(repository.update).toHaveBeenCalledWith(
-      { id: 'schedule-1', status: ScheduledMessageStatus.PROCESSING },
+      { id: 'schedule-1', status: ScheduledMessageStatus.PROCESSING, batchId: 'scheduled_schedule1_1' },
       expect.objectContaining({
         status: ScheduledMessageStatus.PENDING,
         scheduledAt: new Date('2026-09-14T04:30:00.000Z'),
         batchId: null,
         runCount: 1,
+      }),
+    );
+  });
+
+  it('saves every selected date together at the same local time', async () => {
+    const dto = {
+      name: 'Farm update',
+      customGroupId: 'collection-1',
+      messageType: 'text' as const,
+      content: { text: 'Weekly update' },
+      dates: ['2026-09-12', '2026-09-09'],
+      time: '10:00',
+      timezone: 'Asia/Kolkata',
+    };
+    await service.createCustomDates('session-1', dto);
+    expect(repository.save).toHaveBeenCalledTimes(1);
+    expect(repository.save).toHaveBeenCalledWith([
+      expect.objectContaining({ scheduledAt: new Date('2026-09-09T04:30:00Z'), scheduleType: 'once' }),
+      expect.objectContaining({ scheduledAt: new Date('2026-09-12T04:30:00Z'), scheduleType: 'once' }),
+    ]);
+    repository.save.mockClear();
+    await expect(
+      service.createCustomDates('session-1', { ...dto, dates: ['2026-09-08', '2026-09-31'] }),
+    ).rejects.toThrow();
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it('advances a weekly schedule whose interrupted run has a missing batch', async () => {
+    const schedule = scheduledMessage({
+      status: ScheduledMessageStatus.PROCESSING,
+      batchId: 'scheduled_schedule1_1',
+      scheduleType: ScheduledMessageScheduleType.WEEKLY,
+      recurrenceDays: [1],
+      recurrenceTime: '10:00',
+      timezone: 'Asia/Kolkata',
+      startedAt: new Date('2026-09-07T04:30:00Z'),
+    });
+    bulkMessages.getBatchSummary.mockRejectedValue(new NotFoundException());
+    await (service as unknown as { reconcile(value: ScheduledMessage): Promise<void> }).reconcile(schedule);
+    expect(repository.update).toHaveBeenCalledWith(
+      expect.objectContaining({ batchId: schedule.batchId, status: ScheduledMessageStatus.PROCESSING }),
+      expect.objectContaining({
+        status: ScheduledMessageStatus.PENDING,
+        scheduledAt: new Date('2026-09-14T04:30:00Z'),
       }),
     );
   });

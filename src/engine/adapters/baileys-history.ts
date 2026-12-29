@@ -1,7 +1,7 @@
 import type * as BaileysLib from '@whiskeysockets/baileys';
 import type { Chat, Contact as BaileysContact, WAMessage, WASocket } from '@whiskeysockets/baileys';
-import { EngineEventCallbacks, IncomingMessage } from '../interfaces/whatsapp-engine.interface';
-import { buildIncomingMessageFromBaileys, extractBaileysBody } from './baileys-message-mapper';
+import { EngineEventCallbacks, IncomingMessage, MessageReceiptUpdate } from '../interfaces/whatsapp-engine.interface';
+import { buildIncomingMessageFromBaileys, extractBaileysBody, mapBaileysStatus } from './baileys-message-mapper';
 import { BAILEYS_QUERY_BUDGET_MS, withQueryDeadline } from './baileys-query-deadline';
 import { type createLogger } from '../../common/services/logger.service';
 
@@ -30,6 +30,7 @@ export interface BaileysHistoryHost {
   extractEphemeralDuration(msg: WAMessage): number | undefined;
   /** The currently-registered onHistoryMessages callback, if any (assigned at initialize()). */
   getOnHistoryMessages(): EngineEventCallbacks['onHistoryMessages'];
+  getOnMessageReceipt?(): EngineEventCallbacks['onMessageReceipt'];
 }
 
 /** Baileys timestamps are `number | Long`; normalize to unix seconds. */
@@ -65,6 +66,7 @@ export class BaileysHistory {
     const onHistoryMessages = this.host.getOnHistoryMessages();
     let nameUpdates: { id: string; notify: string }[] = [];
     let mapped: IncomingMessage[] = [];
+    let receipts: MessageReceiptUpdate[] = [];
 
     const flush = async (): Promise<void> => {
       if (nameUpdates.length) {
@@ -74,6 +76,9 @@ export class BaileysHistory {
       if (mapped.length) {
         await onHistoryMessages?.(mapped);
         mapped = [];
+        const onReceipt = this.host.getOnMessageReceipt?.();
+        for (const receipt of receipts) onReceipt?.(receipt);
+        receipts = [];
       }
     };
 
@@ -90,12 +95,36 @@ export class BaileysHistory {
       const incoming = onHistoryMessages ? this.mapHistoryMessage(b, msg) : null;
       if (incoming && onHistoryMessages) {
         mapped.push(incoming);
+        if (incoming.fromMe && !incoming.isStatusBroadcast && (incoming.kind === 'individual' || incoming.isGroup)) {
+          const receipt = this.mapHistoryReceipt(msg, incoming);
+          if (receipt) receipts.push(receipt);
+        }
       }
       if (nameUpdates.length >= BAILEYS_HISTORY_BATCH_SIZE || mapped.length >= BAILEYS_HISTORY_BATCH_SIZE) {
         await flush();
       }
     }
     await flush();
+  }
+
+  private mapHistoryReceipt(msg: WAMessage, incoming: IncomingMessage): MessageReceiptUpdate | undefined {
+    const deliveredTo = new Set<string>();
+    const readBy = new Set<string>();
+    for (const receipt of msg.userReceipt ?? []) {
+      if (!receipt.userJid) continue;
+      const participant = incoming.isGroup ? this.host.toNeutralJid(receipt.userJid) : incoming.chatId;
+      if (!participant) continue;
+      const read = Number(receipt.readTimestamp) > 0 || Number(receipt.playedTimestamp) > 0;
+      if (read) readBy.add(participant);
+      if (read || Number(receipt.receiptTimestamp) > 0) deliveredTo.add(participant);
+    }
+    // A direct chat has one recipient. Group acknowledgments carry no member count.
+    if (!incoming.isGroup) {
+      const status = mapBaileysStatus(msg.status);
+      if (status === 'delivered' || status === 'read') deliveredTo.add(incoming.chatId);
+      if (status === 'read') readBy.add(incoming.chatId);
+    }
+    if (deliveredTo.size) return { messageId: incoming.id, deliveredTo: [...deliveredTo], readBy: [...readBy] };
   }
 
   /**

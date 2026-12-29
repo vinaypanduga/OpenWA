@@ -5,7 +5,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createHash } from 'node:crypto';
 import { CustomGroup } from '../custom-group/entities/custom-group.entity';
-import { MessageStats, StatsService, TargetAudienceAnalyticsSummary } from './stats.service';
+import {
+  IndividualMessageAnalytics,
+  MessageStats,
+  StatsService,
+  TargetAudienceAnalyticsSummary,
+} from './stats.service';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const EXPORT_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -22,6 +27,7 @@ interface BigQueryExportSettings {
   projectId: string;
   datasetId: string;
   tableId: string;
+  messageTableId: string;
   location: string;
   startAt?: Date;
   normalSessionIds: string[];
@@ -63,6 +69,30 @@ const ANALYTICS_SCHEMA = [
   { name: 'reacted_messages', type: 'INTEGER', mode: 'REQUIRED' },
   { name: 'emoji_reactions', type: 'INTEGER', mode: 'REQUIRED' },
   TARGET_AUDIENCE_FIELD,
+];
+
+const MESSAGE_ANALYTICS_SCHEMA = [
+  { name: 'export_id', type: 'STRING', mode: 'REQUIRED' },
+  { name: 'exported_at', type: 'TIMESTAMP', mode: 'REQUIRED' },
+  { name: 'window_start', type: 'TIMESTAMP', mode: 'REQUIRED' },
+  { name: 'window_end', type: 'TIMESTAMP', mode: 'REQUIRED' },
+  { name: 'window_days', type: 'INTEGER', mode: 'REQUIRED' },
+  { name: 'target_audience', type: 'STRING', mode: 'REQUIRED' },
+  { name: 'message_type', type: 'STRING', mode: 'REQUIRED' },
+  { name: 'message_text', type: 'STRING', mode: 'NULLABLE' },
+  { name: 'message_date', type: 'DATE', mode: 'NULLABLE' },
+  { name: 'first_sent_at', type: 'TIMESTAMP', mode: 'NULLABLE' },
+  { name: 'last_sent_at', type: 'TIMESTAMP', mode: 'NULLABLE' },
+  { name: 'sent_at', type: 'TIMESTAMP', mode: 'NULLABLE' },
+  { name: 'sent_member_count', type: 'INTEGER', mode: 'NULLABLE' },
+  { name: 'reply_count', type: 'INTEGER', mode: 'NULLABLE' },
+  { name: 'sent_count', type: 'INTEGER', mode: 'REQUIRED' },
+  { name: 'delivered_count', type: 'INTEGER', mode: 'REQUIRED' },
+  { name: 'read_count', type: 'INTEGER', mode: 'REQUIRED' },
+  { name: 'reaction_count', type: 'INTEGER', mode: 'REQUIRED' },
+  { name: 'reaction_breakdown', type: 'JSON', mode: 'NULLABLE' },
+  { name: 'poll_option_votes', type: 'JSON', mode: 'NULLABLE' },
+  { name: 'poll_member_count', type: 'INTEGER', mode: 'NULLABLE' },
 ];
 
 export interface TargetAudienceAnalytics extends TargetAudienceAnalyticsSummary {
@@ -119,6 +149,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
 
     const client = this.createClient(settings.projectId);
     await this.ensureDestination(client, settings);
+    await this.ensureMessageDestination(client, settings);
     if (settings.startAt) return this.publishConfiguredWindow(client, settings, now);
 
     const [existing] = await client.query({
@@ -142,6 +173,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
 
     const snapshot = await this.loadWindowAnalytics(settings, window.start, window.end);
     await this.upsertWindow(client, settings, window, snapshot.normal, snapshot.api, snapshot.targetAudience, now);
+    await this.upsertIndividualMessages(client, settings, window, snapshot.messages, snapshot.apiMessages, now);
     this.nextExportDueAt = window.end.getTime() + SEVEN_DAYS_MS;
     this.logger.log(
       `Exported 7-day analytics window ${window.start.toISOString()} to ${window.end.toISOString()} (${window.exportId})`,
@@ -176,6 +208,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     while (now.getTime() >= window.end.getTime()) {
       const snapshot = await this.loadWindowAnalytics(settings, window.start, window.end);
       await this.upsertWindow(client, settings, window, snapshot.normal, snapshot.api, snapshot.targetAudience, now);
+      await this.upsertIndividualMessages(client, settings, window, snapshot.messages, snapshot.apiMessages, now);
       this.logger.log(
         `Finalized 7-day analytics window ${window.start.toISOString()} to ${window.end.toISOString()} (${window.exportId})`,
       );
@@ -210,6 +243,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
       // Keep the legacy default table name so upgrades do not silently split their history across
       // two tables. New installations should explicitly configure a descriptive 7-day table name.
       tableId: this.configService.get<string>('stats.bigQueryExport.tableId', 'message_analytics_15d'),
+      messageTableId: '',
       location: this.configService.get<string>('stats.bigQueryExport.location', 'US'),
       startAt: startAtRaw ? new Date(startAtRaw) : undefined,
       normalSessionIds: this.parseSessionIds(
@@ -217,6 +251,9 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
       ),
       apiSessionIds: this.parseSessionIds(this.configService.get<string>('stats.bigQueryExport.apiSessionIds', '')),
     };
+    settings.messageTableId =
+      this.configService.get<string>('stats.bigQueryExport.messageTableId', '').trim() ||
+      `${settings.tableId}_messages`;
     if (!settings.enabled) return settings;
     if (!settings.projectId) throw new Error('BIGQUERY_PROJECT_ID is required when BigQuery export is enabled');
     if (settings.startAt && !Number.isFinite(settings.startAt.getTime())) {
@@ -233,6 +270,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     for (const [key, value] of [
       ['BIGQUERY_DATASET_ID', settings.datasetId],
       ['BIGQUERY_TABLE_ID', settings.tableId],
+      ['derived BigQuery message table ID', settings.messageTableId],
     ]) {
       if (!BIGQUERY_ID.test(value)) throw new Error(`${key} must be a valid BigQuery identifier`);
     }
@@ -258,6 +296,8 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     normal: MessageStats;
     api?: MessageStats;
     targetAudience: TargetAudienceAnalytics[];
+    messages: IndividualMessageAnalytics[];
+    apiMessages?: IndividualMessageAnalytics[];
   }> {
     const splitByLogin = settings.normalSessionIds.length > 0 && settings.apiSessionIds.length > 0;
     const normalAnalytics = splitByLogin
@@ -266,12 +306,56 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     const apiAnalytics = splitByLogin
       ? this.statsService.getMessageStatsForRange(start, end, [], settings.apiSessionIds)
       : undefined;
-    const [normal, api, targetAudience] = await Promise.all([
+    const [normal, api, targetAudience, messages, apiMessages] = await Promise.all([
       normalAnalytics,
       apiAnalytics,
       this.getTargetAudienceAnalytics(start, end, splitByLogin ? settings.normalSessionIds : []),
+      this.statsService.getIndividualMessageAnalyticsForRange?.(
+        start,
+        end,
+        splitByLogin ? settings.normalSessionIds : [],
+      ) ?? Promise.resolve([]),
+      splitByLogin
+        ? (this.statsService.getIndividualMessageAnalyticsForRange?.(start, end, settings.apiSessionIds) ??
+          Promise.resolve([]))
+        : undefined,
     ]);
-    return { normal, api, targetAudience };
+    return { normal, api, targetAudience, messages, apiMessages };
+  }
+
+  private async ensureMessageDestination(client: BigQuery, settings: BigQueryExportSettings): Promise<Table> {
+    const dataset = client.dataset(settings.datasetId, { location: settings.location });
+    const table = dataset.table(settings.messageTableId);
+    const [tableExists] = await table.exists();
+    if (!tableExists) {
+      try {
+        await dataset.createTable(settings.messageTableId, {
+          schema: MESSAGE_ANALYTICS_SCHEMA,
+          description: 'Seven-day analytics grouped by exact outgoing message content; no group identifiers',
+          timePartitioning: { type: 'DAY', field: 'window_end' },
+        });
+        this.logger.log(`Created BigQuery table ${settings.datasetId}.${settings.messageTableId}`);
+      } catch (error) {
+        if ((error as { code?: number }).code !== 409) throw error;
+      }
+    }
+    await client.query({
+      query: `ALTER TABLE \`${settings.datasetId}.${settings.messageTableId}\`
+              ADD COLUMN IF NOT EXISTS reaction_breakdown JSON,
+              ADD COLUMN IF NOT EXISTS message_date DATE,
+              ADD COLUMN IF NOT EXISTS first_sent_at TIMESTAMP,
+              ADD COLUMN IF NOT EXISTS last_sent_at TIMESTAMP,
+              ADD COLUMN IF NOT EXISTS sent_at TIMESTAMP,
+              ADD COLUMN IF NOT EXISTS sent_member_count INT64,
+              ADD COLUMN IF NOT EXISTS reply_count INT64,
+              ADD COLUMN IF NOT EXISTS poll_member_count INT64`,
+      location: settings.location,
+    });
+    await client.query({
+      query: `ALTER TABLE \`${settings.datasetId}.${settings.messageTableId}\` DROP COLUMN IF EXISTS reacted_messages`,
+      location: settings.location,
+    });
+    return table;
   }
 
   private async ensureDestination(client: BigQuery, settings: BigQueryExportSettings): Promise<Table> {
@@ -450,6 +534,159 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
       existing.emojiReactions += audience.emojiReactions;
     }
     return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  private async upsertIndividualMessages(
+    client: BigQuery,
+    settings: BigQueryExportSettings,
+    window: AnalyticsExportWindow,
+    analytics: IndividualMessageAnalytics[],
+    apiAnalytics: IndividualMessageAnalytics[] | undefined,
+    exportedAt: Date,
+  ): Promise<void> {
+    const rows = this.toIndividualMessageRows(window, analytics, apiAnalytics, exportedAt);
+    // A manually requested current-cycle preview uses the openwa-partial- prefix. Once that
+    // cycle becomes a complete seven-day window, remove its preview before publishing the final
+    // rows so downstream queries never double-count the overlapping messages.
+    await client.query({
+      query: `DELETE FROM \`${settings.datasetId}.${settings.messageTableId}\`
+              WHERE STARTS_WITH(export_id, @partial_prefix)
+                AND window_start >= TIMESTAMP(@window_start)
+                AND window_start < TIMESTAMP(@window_end)`,
+      params: {
+        partial_prefix: 'openwa-partial-',
+        window_start: BigQuery.timestamp(window.start).value,
+        window_end: BigQuery.timestamp(window.end).value,
+      },
+      location: settings.location,
+    });
+    if (!rows.length) {
+      await client.query({
+        query: `DELETE FROM \`${settings.datasetId}.${settings.messageTableId}\` WHERE window_start = TIMESTAMP(@window_start) AND window_end = TIMESTAMP(@window_end)`,
+        params: {
+          window_start: BigQuery.timestamp(window.start).value,
+          window_end: BigQuery.timestamp(window.end).value,
+        },
+        location: settings.location,
+      });
+      return;
+    }
+    await client.query({
+      query: `
+        MERGE \`${settings.datasetId}.${settings.messageTableId}\` AS target
+        USING UNNEST(@rows) AS source
+        ON target.export_id = source.export_id
+        WHEN MATCHED THEN UPDATE SET
+          exported_at = TIMESTAMP(source.exported_at),
+          window_start = TIMESTAMP(source.window_start),
+          window_end = TIMESTAMP(source.window_end),
+          window_days = source.window_days,
+          target_audience = source.target_audience,
+          message_type = source.message_type,
+          message_text = source.message_text,
+          message_date = DATE(source.message_date),
+          first_sent_at = TIMESTAMP(source.first_sent_at),
+          last_sent_at = TIMESTAMP(source.last_sent_at),
+          sent_at = TIMESTAMP(source.sent_at),
+          sent_member_count = source.sent_member_count,
+          reply_count = source.reply_count,
+          sent_count = source.sent_count,
+          delivered_count = source.delivered_count,
+          read_count = source.read_count,
+          reaction_count = source.reaction_count,
+          reaction_breakdown = PARSE_JSON(source.reaction_breakdown),
+          poll_option_votes = PARSE_JSON(source.poll_option_votes),
+          poll_member_count = source.poll_member_count
+        WHEN NOT MATCHED THEN INSERT (
+          export_id, exported_at, window_start, window_end, window_days, target_audience,
+          message_type, message_text, message_date, first_sent_at, last_sent_at, sent_at,
+          sent_member_count, reply_count, sent_count, delivered_count, read_count,
+          reaction_count, reaction_breakdown, poll_option_votes, poll_member_count
+        ) VALUES (
+          source.export_id, TIMESTAMP(source.exported_at), TIMESTAMP(source.window_start),
+          TIMESTAMP(source.window_end), source.window_days, source.target_audience,
+          source.message_type, source.message_text, DATE(source.message_date),
+          TIMESTAMP(source.first_sent_at), TIMESTAMP(source.last_sent_at), TIMESTAMP(source.sent_at),
+          source.sent_member_count, source.reply_count, source.sent_count, source.delivered_count,
+          source.read_count, source.reaction_count,
+          PARSE_JSON(source.reaction_breakdown),
+          PARSE_JSON(source.poll_option_votes), source.poll_member_count
+        )
+        WHEN NOT MATCHED BY SOURCE
+          AND target.window_start = TIMESTAMP(@window_start)
+          AND target.window_end = TIMESTAMP(@window_end)
+        THEN DELETE`,
+      params: {
+        rows,
+        window_start: BigQuery.timestamp(window.start).value,
+        window_end: BigQuery.timestamp(window.end).value,
+      },
+      types: {
+        rows: [
+          Object.fromEntries(
+            Object.keys(rows[0]).map(key => [
+              key,
+              key.endsWith('_count') || key === 'window_days' ? 'INT64' : 'STRING',
+            ]),
+          ),
+        ],
+        window_start: 'STRING',
+        window_end: 'STRING',
+      },
+      location: settings.location,
+    });
+  }
+
+  private toIndividualMessageRows(
+    window: AnalyticsExportWindow,
+    analytics: IndividualMessageAnalytics[],
+    apiAnalytics: IndividualMessageAnalytics[] | undefined,
+    exportedAt: Date,
+  ): Array<Record<string, unknown>> {
+    const base = {
+      exported_at: BigQuery.timestamp(exportedAt).value,
+      window_start: BigQuery.timestamp(window.start).value,
+      window_end: BigQuery.timestamp(window.end).value,
+      window_days: 7,
+    };
+    const scopes: Array<[string, IndividualMessageAnalytics[]]> = [[OVERALL_TARGET_AUDIENCE, analytics]];
+    if (apiAnalytics) scopes.push([API_TARGET_AUDIENCE, apiAnalytics]);
+    return scopes.flatMap(([targetAudience, messages]) =>
+      messages.map(message => {
+        const contentKey = createHash('sha256')
+          .update(
+            JSON.stringify([
+              targetAudience,
+              message.messageDate,
+              message.messageType,
+              message.messageText,
+              message.pollOptionVotes.map(option => option.option),
+            ]),
+          )
+          .digest('hex')
+          .slice(0, 24);
+        return {
+          ...base,
+          export_id: `${window.exportId}-message-${contentKey}`,
+          target_audience: targetAudience,
+          message_type: message.messageType,
+          message_text: message.messageText,
+          message_date: message.messageDate,
+          first_sent_at: message.firstSentAt,
+          last_sent_at: message.lastSentAt,
+          sent_at: message.sentAt,
+          sent_member_count: message.sentMemberCount,
+          reply_count: message.replyCount,
+          sent_count: message.sentCount,
+          delivered_count: message.deliveredCount,
+          read_count: message.readCount,
+          reaction_count: message.reactionCount,
+          reaction_breakdown: JSON.stringify(message.reactionBreakdown),
+          poll_option_votes: JSON.stringify(message.pollOptionVotes),
+          poll_member_count: message.pollMemberCount,
+        };
+      }),
+    );
   }
 
   private toRows(

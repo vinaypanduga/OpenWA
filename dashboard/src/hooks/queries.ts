@@ -16,6 +16,8 @@ import {
   type TemplatePayload,
   type CustomGroupPayload,
   type ScheduledMessagePayload,
+  type ScheduledMessage,
+  type CustomDateSchedulePayload,
   type StatsPeriod,
   type CreateInstanceInput,
   type UpdateInstanceInput,
@@ -285,10 +287,30 @@ export function useScheduledMessagesQuery(sessionId: string, enabled = true) {
 export function useCreateScheduledMessageMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (params: { sessionId: string; data: ScheduledMessagePayload }) =>
-      scheduledMessageApi.create(params.sessionId, params.data),
+    mutationFn: async (params: {
+      sessionId: string;
+      id?: string;
+      data: ScheduledMessagePayload | CustomDateSchedulePayload;
+    }) =>
+      'dates' in params.data
+        ? scheduledMessageApi.createCustomDates(params.sessionId, params.data)
+        : params.id
+          ? scheduledMessageApi.edit(params.sessionId, params.id, params.data)
+          : scheduledMessageApi.create(params.sessionId, params.data),
     onSuccess: (_schedule, params) =>
       void queryClient.invalidateQueries({ queryKey: queryKeys.scheduledMessages(params.sessionId) }),
+  });
+}
+
+export function useDeleteScheduledMessageMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, id }: { sessionId: string; id: string }) => scheduledMessageApi.remove(sessionId, id),
+    onSuccess: (_result, { sessionId, id }) => {
+      const key = queryKeys.scheduledMessages(sessionId);
+      queryClient.setQueryData<ScheduledMessage[]>(key, previous => previous?.filter(schedule => schedule.id !== id));
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

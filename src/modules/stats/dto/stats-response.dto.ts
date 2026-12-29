@@ -58,6 +58,10 @@ export class TimeSeriesPointDto {
 
 export class MessageAnalyticsSummaryDto {
   @ApiProperty({ description: 'Outgoing messages recorded during the period.', example: 120 }) sent!: number;
+  @ApiProperty({ description: 'Sum of known intended recipients across successful sends.', example: 320 })
+  sentRecipients!: number;
+  @ApiProperty({ description: 'Successful sends without a recorded audience size.', example: 2 })
+  unknownSentAudienceMessages!: number;
   @ApiProperty({ description: 'Incoming messages recorded during the period.', example: 85 }) received!: number;
   @ApiProperty({ description: 'Distinct session-and-chat pairs with message activity during the period.', example: 42 })
   interactions!: number;

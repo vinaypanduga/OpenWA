@@ -5,6 +5,7 @@ import { Repository, In } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm';
 import { Session } from './entities/session.entity';
 import { Message, MessageDirection, MessageStatus } from '../message/entities/message.entity';
+import { recipientSet } from '../message/receipt-recipients';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { KeyedMutationQueue } from '../../common/utils/keyed-mutation-queue';
 import { SessionLidResolver } from './session-lid-resolver.service';
@@ -24,6 +25,7 @@ import {
   MessageReceiptUpdate,
   IncomingMessage,
   ReactionEvent,
+  PollVoteEvent,
   EditedMessage,
   RevokedMessage,
 } from '../../engine/interfaces/whatsapp-engine.interface';
@@ -575,6 +577,7 @@ export class MessageProjector {
           id: true,
           chatId: true,
           direction: true,
+          from: true,
           deliveredTo: true,
           readBy: true,
           deliveryCount: true,
@@ -595,24 +598,29 @@ export class MessageProjector {
       }
       if (message.direction !== MessageDirection.OUTGOING) return;
 
-      const deliveredTo = new Set(Array.isArray(message.deliveredTo) ? message.deliveredTo : []);
-      const readBy = new Set(Array.isArray(message.readBy) ? message.readBy : []);
-      for (const participant of receipt.deliveredTo) {
-        if (participant) deliveredTo.add(participant);
-      }
-      for (const participant of receipt.readBy) {
-        if (!participant) continue;
-        readBy.add(participant);
-        deliveredTo.add(participant); // reading proves prior delivery
-      }
+      const session = await this.sessionRepository.findOne({ where: { id: sessionId }, select: { phone: true } });
+      const readMembers = [...(message.readBy ?? []), ...receipt.readBy];
+      const deliveredMembers = [...(message.deliveredTo ?? []), ...receipt.deliveredTo];
       if (inferDirectStatus && !message.chatId.endsWith('@g.us')) {
-        deliveredTo.add(message.chatId);
-        if (inferDirectStatus === 'read') readBy.add(message.chatId);
+        deliveredMembers.push(message.chatId);
+        if (inferDirectStatus === 'read') readMembers.push(message.chatId);
       }
+      const readBy = recipientSet(readMembers, message.chatId, message.from, session?.phone);
+      const deliveredTo = recipientSet(
+        [...deliveredMembers, ...readMembers],
+        message.chatId,
+        message.from,
+        session?.phone,
+      );
 
       const nextDeliveredTo = [...deliveredTo];
       const nextReadBy = [...readBy];
-      if (nextDeliveredTo.length === (message.deliveryCount ?? 0) && nextReadBy.length === (message.readCount ?? 0)) {
+      if (
+        nextDeliveredTo.length === (message.deliveryCount ?? 0) &&
+        nextReadBy.length === (message.readCount ?? 0) &&
+        nextDeliveredTo.every(member => message.deliveredTo?.includes(member)) &&
+        nextReadBy.every(member => message.readBy?.includes(member))
+      ) {
         return;
       }
       await this.messageRepository.update(
@@ -665,6 +673,11 @@ export class MessageProjector {
   /** Reaction apply, queued on the per-message mutation chain — see MessageMutationProjector. */
   applyReactionQueued(id: string, event: ReactionEvent): void {
     this.mutationProjector.applyReactionQueued(id, event);
+  }
+
+  /** Poll vote apply, serialized with reactions/edits for the same stored message. */
+  applyPollVoteQueued(id: string, event: PollVoteEvent): void {
+    this.mutationProjector.applyPollVoteQueued(id, event);
   }
 
   /** Edit apply, queued on the per-message mutation chain — see MessageMutationProjector. */

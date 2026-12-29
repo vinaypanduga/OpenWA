@@ -21,6 +21,7 @@ import {
 } from './baileys-message-mapper';
 import { buildEditedMessage } from './message-mapper';
 import { toUnixSeconds } from './baileys-history';
+import { decodeBaileysPollVote } from './baileys-poll-vote';
 import { EngineNotReadyError } from '../../common/errors/engine-not-ready.error';
 import { CallNotFoundError } from '../../common/errors/call-not-found.error';
 import {
@@ -96,6 +97,8 @@ export interface BaileysEventsHost {
   recordMessageEdit(chatId: string, messageId: string, text: string): void;
   /** Persist an inbound message to the store; undefined when no store is configured. */
   putStoredMessage(msg: WAMessage): Promise<void> | undefined;
+  getStoredMessage(messageId: string): Promise<WAMessage | null> | undefined;
+  getOnPollVote(): EngineEventCallbacks['onPollVote'];
   /** The currently-registered onMessage callback, if any (assigned at initialize()). */
   getOnMessage(): EngineEventCallbacks['onMessage'];
   /** The currently-registered onMessageCreate callback, if any (assigned at initialize()). */
@@ -222,6 +225,19 @@ export class BaileysEvents {
       const normalizedRoot = b.normalizeMessageContent(msg.message ?? undefined) ?? msg.message ?? undefined;
       const contentType = b.getContentType(normalizedRoot);
 
+      const pollUpdate = normalizedRoot?.pollUpdateMessage;
+      if (pollUpdate) {
+        const messageId = pollUpdate.pollCreationMessageKey?.id;
+        const creation = messageId ? await this.host.getStoredMessage(messageId) : undefined;
+        if (creation) {
+          const user = this.host.getSocketOrNull()?.user;
+          const vote = decodeBaileysPollVote(b, msg, creation, [user?.id ?? '', user?.lid ?? '']);
+          if (vote) this.host.getOnPollVote()?.({ ...vote, voterId: this.host.toNeutralJid(vote.voterId) });
+          else this.host.logger.debug('Unable to decode stored poll selection');
+        }
+        return;
+      }
+
       // --- protocolMessage REVOKE: don't emit onMessage ---
       if (contentType === 'protocolMessage') {
         const pm = msg.message?.protocolMessage;
@@ -335,12 +351,15 @@ export class BaileysEvents {
 
   /** Map Baileys' participant receipt stream into the engine-neutral unique-member update. */
   handleMessageReceipts(updates: MessageUserReceiptUpdate[]): void {
+    const user = this.host.getSocketOrNull()?.user;
+    const self = new Set([user?.id, user?.lid].flatMap(id => (id ? [this.host.toNeutralJid(id)] : [])));
     for (const update of updates) {
       const messageId = update.key?.id;
       const rawParticipant = update.receipt?.userJid;
       if (!messageId || !rawParticipant) continue;
 
       const participant = this.host.toNeutralJid(rawParticipant);
+      if (!participant || self.has(participant)) continue;
       const wasRead = update.receipt.readTimestamp != null || update.receipt.playedTimestamp != null;
       const wasDelivered = update.receipt.receiptTimestamp != null || wasRead;
       if (!wasDelivered) continue;

@@ -33,7 +33,9 @@ import {
   LabelInput,
   CustomLinkPreview,
   GroupJoinInfo,
+  PollVoteEvent,
 } from '../interfaces/whatsapp-engine.interface';
+import { type SerializedWid } from '../types/whatsapp-web-js.types';
 import { EngineNotSupportedError } from '../../common/errors/engine-not-supported.error';
 import { resolveAuthTimeoutMs } from '../engine-init-timeout';
 import { isChannelJid } from '../identity/wa-id';
@@ -711,6 +713,25 @@ export class WhatsAppWebJsAdapter extends EventEmitter implements IWhatsAppEngin
 
   votePoll(chatId: string, pollMessageId: string, options: string[]): Promise<void> {
     return this.messaging.votePoll(chatId, pollMessageId, options);
+  }
+
+  /** Read the complete current voter selections for an existing poll (whatsapp-web.js only). */
+  async getPollVotes(messageId: string): Promise<PollVoteEvent[]> {
+    this.ensureReady();
+    const votes = await this.client!.getPollVotes(messageId);
+    return votes
+      .map(vote => {
+        const voter = vote.voter as unknown as SerializedWid | string | undefined;
+        return {
+          messageId,
+          voterId: typeof voter === 'string' ? voter : (voter?._serialized ?? voter?.$1 ?? ''),
+          selectedOptions: (vote.selectedOptions as unknown as Array<{ name?: unknown }>)
+            .map(option => (typeof option.name === 'string' ? option.name.trim() : ''))
+            .filter(Boolean),
+          timestamp: Math.floor(vote.interractedAtTs / 1000),
+        };
+      })
+      .filter(vote => vote.voterId);
   }
 
   unpinMessage(chatId: string, messageId: string): Promise<void> {

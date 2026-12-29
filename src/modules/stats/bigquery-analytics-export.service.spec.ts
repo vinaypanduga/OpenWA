@@ -148,6 +148,89 @@ describe('BigQueryAnalyticsExportService', () => {
       .mockResolvedValue([{ name: 'Teachers', sessionId: 'normal-1', groupIds: ['team@g.us', 'staff@g.us'] }]),
   });
 
+  it('exports exact-message aggregates to the companion table without group identifiers', async () => {
+    const stats = {
+      getMessageStatsForRange: jest.fn().mockResolvedValue(analytics),
+      getTargetAudienceStatsForRange: jest.fn().mockResolvedValue(targetAudienceStats),
+      getIndividualMessageAnalyticsForRange: jest.fn().mockResolvedValue([
+        {
+          messageType: 'poll',
+          messageText: 'Choose one',
+          messageDate: '2026-09-20',
+          firstSentAt: '2026-09-20T08:00:00.000Z',
+          lastSentAt: '2026-09-20T10:00:00.000Z',
+          sentAt: '2026-09-20T09:00:00.000Z',
+          sentMemberCount: null,
+          replyCount: 2,
+          sentCount: 3,
+          deliveredCount: 40,
+          readCount: 31,
+          reactedMessages: 2,
+          reactionCount: 4,
+          reactionBreakdown: [
+            { emoji: '👍', count: 3 },
+            { emoji: '😂', count: 1 },
+          ],
+          pollOptionVotes: [
+            { option: 'A', voterCount: 12 },
+            { option: 'B', voterCount: 8 },
+          ],
+          pollMemberCount: 15,
+        },
+      ]),
+    };
+    const { client } = makeBigQuery([]);
+    const service = new BigQueryAnalyticsExportService(
+      stats as unknown as StatsService,
+      makeConfig(enabledConfig) as never,
+      jest.fn().mockReturnValue(client),
+      makeCustomGroupRepository() as never,
+    );
+
+    await expect(service.exportDueWindow(new Date('2026-09-23T12:00:00.000Z'))).resolves.toBe('exported');
+
+    expect(client.query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.stringContaining('STARTS_WITH(export_id, @partial_prefix)'),
+        params: expect.objectContaining({ partial_prefix: 'openwa-partial-' }),
+      }),
+    );
+
+    const merge = client.query.mock.calls.find(([request]) =>
+      request.query.includes('MERGE `openwa_analytics.message_analytics_7d_messages`'),
+    )?.[0];
+    expect(merge?.params?.rows).toEqual([
+      expect.objectContaining({
+        target_audience: 'Overall',
+        message_type: 'poll',
+        message_text: 'Choose one',
+        message_date: '2026-09-20',
+        sent_at: '2026-09-20T09:00:00.000Z',
+        sent_member_count: null,
+        reply_count: 2,
+        sent_count: 3,
+        delivered_count: 40,
+        read_count: 31,
+        reaction_count: 4,
+        poll_member_count: 15,
+        reaction_breakdown: JSON.stringify([
+          { emoji: '👍', count: 3 },
+          { emoji: '😂', count: 1 },
+        ]),
+        poll_option_votes: JSON.stringify([
+          { option: 'A', voterCount: 12 },
+          { option: 'B', voterCount: 8 },
+        ]),
+      }),
+    ]);
+    expect(JSON.stringify(merge?.params?.rows)).not.toContain('@g.us');
+    expect(merge?.params?.rows?.[0]).not.toHaveProperty('reacted_messages');
+    expect(merge?.query).not.toContain('reacted_messages');
+    expect(client.query).toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.stringContaining('DROP COLUMN IF EXISTS reacted_messages') }),
+    );
+  });
+
   it('creates the destination and exports only aggregate analytics fields', async () => {
     const stats = {
       getMessageStatsForRange: jest.fn().mockResolvedValue(analytics),
@@ -212,8 +295,10 @@ describe('BigQueryAnalyticsExportService', () => {
   it('exports normal-login and API-session analytics as separate rows', async () => {
     const stats = {
       getMessageStatsForRange: jest.fn(
-        (_start: Date, _end: Date, _groupIds: readonly string[] = [], sessionIds: readonly string[] = []) =>
-          Promise.resolve(sessionIds.includes('api-1') ? apiAnalytics : analytics),
+        (_start: Date, _end: Date, groupIds: readonly string[] = [], sessionIds: readonly string[] = []) => {
+          void groupIds;
+          return Promise.resolve(sessionIds.includes('api-1') ? apiAnalytics : analytics);
+        },
       ),
       getTargetAudienceStatsForRange: jest.fn().mockResolvedValue(targetAudienceStats),
     };
@@ -264,8 +349,10 @@ describe('BigQueryAnalyticsExportService', () => {
   it('excludes API-session saved audiences from the normal-login audience rows', async () => {
     const stats = {
       getMessageStatsForRange: jest.fn(
-        (_start: Date, _end: Date, _groupIds: readonly string[] = [], sessionIds: readonly string[] = []) =>
-          Promise.resolve(sessionIds.includes('api-1') ? apiAnalytics : analytics),
+        (_start: Date, _end: Date, groupIds: readonly string[] = [], sessionIds: readonly string[] = []) => {
+          void groupIds;
+          return Promise.resolve(sessionIds.includes('api-1') ? apiAnalytics : analytics);
+        },
       ),
       getTargetAudienceStatsForRange: jest.fn().mockResolvedValue(targetAudienceStats),
     };

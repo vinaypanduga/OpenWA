@@ -1,22 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarClock, Loader2, Pencil, Plus, Send, Trash2, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRole } from '../hooks/useRole';
 import { useToast } from '../hooks/useToast';
 import {
-  useCancelScheduledMessageMutation,
   useCreateScheduledMessageMutation,
+  useDeleteScheduledMessageMutation,
   useCustomGroupsQuery,
   useScheduledMessagesQuery,
   useSessionsQuery,
 } from '../hooks/queries';
-import type { ScheduledMessageScheduleType, ScheduledMessageType } from '../services/api';
+import type { ScheduledMessage, ScheduledMessageScheduleType, ScheduledMessageType } from '../services/api';
 import './ScheduledMessages.css';
 
 const toLocalInput = (date: Date) => {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
+};
+const formatCalendarDate = (date: string) => {
+  const [year, month, day] = date.split('-');
+  return `${day}-${month}-${year}`;
 };
 
 const WEEKDAYS = [
@@ -71,11 +75,21 @@ export function ScheduledMessages() {
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState(['', '']);
   const [allowMultipleAnswers, setAllowMultipleAnswers] = useState(false);
-  const [scheduleType, setScheduleType] = useState<ScheduledMessageScheduleType>('once');
+  const [scheduleType, setScheduleType] = useState<ScheduledMessageScheduleType | 'custom'>('once');
   const [scheduledAt, setScheduledAt] = useState(() => toLocalInput(new Date(Date.now() + 5 * 60_000)));
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>([new Date().getDay()]);
   const [recurrenceTime, setRecurrenceTime] = useState(() => toLocalTime(new Date(Date.now() + 5 * 60_000)));
-  const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
+  const [customDates, setCustomDates] = useState<string[]>([]);
+  const [customDateInput, setCustomDateInput] = useState('');
+  const [draftSource, setDraftSource] = useState<{ mode: 'edit' | 'reschedule'; schedule: ScheduledMessage } | null>(
+    null,
+  );
+  const editing = draftSource?.mode === 'edit' ? draftSource.schedule : null;
+  const rescheduling = draftSource?.mode === 'reschedule';
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'pending' | 'processing'>('all');
+  const editor = useRef<HTMLElement>(null);
+  const browserTimezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
+  const timezone = editing?.timezone || browserTimezone;
   const minDelaySeconds = MIN_DELAY_SECONDS;
   const maxDelaySeconds = MAX_DELAY_SECONDS;
 
@@ -86,17 +100,72 @@ export function ScheduledMessages() {
   const { data: customGroups = [], isLoading: loadingCustomGroups } = useCustomGroupsQuery(sessionId, !!sessionId);
   const { data: schedules = [], isLoading: loadingSchedules } = useScheduledMessagesQuery(sessionId, !!sessionId);
   const createMutation = useCreateScheduledMessageMutation();
-  const cancelMutation = useCancelScheduledMessageMutation();
+  const deleteMutation = useDeleteScheduledMessageMutation();
+  const visibleSchedules =
+    statusFilter === 'all' ? schedules : schedules.filter(schedule => schedule.status === statusFilter);
+  const editingMedia =
+    draftSource?.schedule.messageType === messageType
+      ? (draftSource.schedule.content[messageType] as { base64?: string; filename?: string } | undefined)
+      : undefined;
   const customGroupNameById = useMemo(() => new Map(customGroups.map(group => [group.id, group.name])), [customGroups]);
 
   useEffect(() => {
     if (!customGroupId && customGroups.length) setCustomGroupId(customGroups[0].id);
-    if (customGroupId && !customGroups.some(group => group.id === customGroupId))
+    if (!draftSource && customGroupId && !customGroups.some(group => group.id === customGroupId))
       setCustomGroupId(customGroups[0]?.id || '');
-  }, [customGroupId, customGroups]);
+  }, [customGroupId, customGroups, draftSource]);
+
+  const resetEditor = () => {
+    setDraftSource(null);
+    if (draftSource) {
+      setScheduleType('once');
+      setScheduledAt(toLocalInput(new Date(Date.now() + 5 * 60_000)));
+    }
+    setName('');
+    setText('');
+    setMediaUrl('');
+    setCaption('');
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setAllowMultipleAnswers(false);
+    setCustomDates([]);
+    setCustomDateInput('');
+  };
+
+  const loadCampaign = (schedule: ScheduledMessage, mode: 'edit' | 'reschedule') => {
+    setDraftSource({ mode, schedule });
+    setName(schedule.name);
+    setCustomGroupId(schedule.customGroupId);
+    setMessageType(schedule.messageType);
+    if (mode === 'reschedule') {
+      const upcoming = new Date(Date.now() + 5 * 60_000);
+      setScheduleType('once');
+      setScheduledAt('');
+      setRecurrenceDays([upcoming.getDay()]);
+      setRecurrenceTime(toLocalTime(upcoming));
+    } else {
+      setScheduleType(schedule.scheduleType);
+      setScheduledAt(toLocalInput(new Date(schedule.scheduledAt)));
+      setRecurrenceDays(schedule.recurrenceDays ?? [new Date(schedule.scheduledAt).getDay()]);
+      setRecurrenceTime(schedule.recurrenceTime ?? toLocalTime(new Date(schedule.scheduledAt)));
+    }
+    const media = schedule.content[schedule.messageType] as { url?: string } | undefined;
+    const poll = schedule.content.poll as
+      { name?: string; options?: string[]; allowMultipleAnswers?: boolean } | undefined;
+    setText(typeof schedule.content.text === 'string' ? schedule.content.text : '');
+    setMediaUrl(media?.url ?? '');
+    setCaption(typeof schedule.content.caption === 'string' ? schedule.content.caption : '');
+    setPollQuestion(poll?.name ?? '');
+    setPollOptions(poll?.options ?? ['', '']);
+    setAllowMultipleAnswers(poll?.allowMultipleAnswers === true);
+    setCustomDates([]);
+    setCustomDateInput('');
+    editor.current?.scrollIntoView({ block: 'start' });
+    editor.current?.focus({ preventScroll: true });
+  };
 
   const save = async () => {
-    if (!sessionId || !customGroupId || !name.trim()) return;
+    if (!sessionId || !customGroupNameById.has(customGroupId) || !name.trim()) return;
     let scheduledAtIso: string | undefined;
     if (scheduleType === 'once') {
       const localDate = new Date(scheduledAt);
@@ -105,8 +174,12 @@ export function ScheduledMessages() {
         return;
       }
       scheduledAtIso = localDate.toISOString();
-    } else if (!recurrenceDays.length) {
+    } else if (scheduleType === 'weekly' && !recurrenceDays.length) {
       toast.error('Select at least one weekday');
+      return;
+    }
+    if (scheduleType === 'custom' && (!customDates.length || !recurrenceTime)) {
+      toast.error('Select at least one date and a send time');
       return;
     }
     const cleanedPollOptions = pollOptions.map(option => option.trim()).filter(Boolean);
@@ -125,32 +198,44 @@ export function ScheduledMessages() {
                 allowMultipleAnswers,
               },
             }
-          : { [messageType]: { url: mediaUrl.trim() }, caption: caption.trim() || undefined };
+          : {
+              [messageType]: mediaUrl.trim() ? { url: mediaUrl.trim() } : editingMedia,
+              caption: caption.trim() || undefined,
+            };
     try {
       await createMutation.mutateAsync({
         sessionId,
+        id: editing?.id,
         data: {
           name: name.trim(),
           customGroupId,
           messageType,
           content,
-          scheduledAt: scheduledAtIso,
-          scheduleType,
-          recurrenceDays: scheduleType === 'weekly' ? recurrenceDays : undefined,
-          recurrenceTime: scheduleType === 'weekly' ? recurrenceTime : undefined,
-          timezone: scheduleType === 'weekly' ? timezone : undefined,
+          ...(scheduleType === 'custom'
+            ? { dates: customDates, time: recurrenceTime, timezone }
+            : {
+                scheduledAt: scheduledAtIso,
+                scheduleType,
+                recurrenceDays: scheduleType === 'weekly' ? recurrenceDays : undefined,
+                recurrenceTime: scheduleType === 'weekly' ? recurrenceTime : undefined,
+                timezone: scheduleType === 'weekly' ? timezone : undefined,
+              }),
           minDelaySeconds,
           maxDelaySeconds,
         },
       });
-      toast.success(scheduleType === 'weekly' ? 'Recurring message scheduled' : 'Message scheduled');
-      setName('');
-      setText('');
-      setMediaUrl('');
-      setCaption('');
-      setPollQuestion('');
-      setPollOptions(['', '']);
-      setAllowMultipleAnswers(false);
+      toast.success(
+        editing
+          ? 'Schedule updated'
+          : scheduleType === 'custom'
+            ? `Message scheduled on ${customDates.length} selected date(s)`
+            : rescheduling
+              ? 'Campaign rescheduled'
+              : scheduleType === 'weekly'
+                ? 'Recurring message scheduled'
+                : 'Message scheduled',
+      );
+      resetEditor();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to schedule message');
     }
@@ -162,13 +247,14 @@ export function ScheduledMessages() {
     );
   };
 
-  const cancel = async (id: string, scheduleName: string) => {
-    if (!window.confirm(`Cancel scheduled message “${scheduleName}”?`)) return;
+  const remove = async (id: string, scheduleName: string) => {
+    if (!window.confirm(`Delete scheduled message “${scheduleName}” from the list?`)) return;
     try {
-      await cancelMutation.mutateAsync({ sessionId, id });
-      toast.success('Scheduled message cancelled');
+      await deleteMutation.mutateAsync({ sessionId, id });
+      if (draftSource?.schedule.id === id) resetEditor();
+      toast.success('Scheduled message deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to cancel scheduled message');
+      toast.error(error instanceof Error ? error.message : 'Unable to delete scheduled message');
     }
   };
 
@@ -188,7 +274,10 @@ export function ScheduledMessages() {
           <select
             className="scheduled-session-select"
             value={sessionId}
-            onChange={event => setSessionId(event.target.value)}
+            onChange={event => {
+              if (draftSource) resetEditor();
+              setSessionId(event.target.value);
+            }}
             aria-label="Session"
           >
             {!sessions.length && <option value="">No sessions</option>}
@@ -208,13 +297,21 @@ export function ScheduledMessages() {
         </div>
       ) : (
         <div className="scheduled-messages-layout">
-          <section className="scheduled-panel">
+          <section className="scheduled-panel" ref={editor} tabIndex={-1}>
             <div className="scheduled-panel-header">
               <div>
-                <h2>Schedule a campaign</h2>
-                <p>One message is sent to each group in the selected collection.</p>
+                <h2>
+                  {editing ? 'Edit scheduled campaign' : rescheduling ? 'Reschedule campaign' : 'Schedule a campaign'}
+                </h2>
+                <p>{draftSource?.schedule.name ?? 'One message is sent to each group in the selected collection.'}</p>
               </div>
-              <Send size={22} />
+              {draftSource ? (
+                <button type="button" className="btn-secondary" onClick={resetEditor}>
+                  {editing ? 'Cancel edit' : 'Cancel reschedule'}
+                </button>
+              ) : (
+                <Send size={22} />
+              )}
             </div>
             <div className="scheduled-form">
               <label className="form-group">
@@ -235,6 +332,11 @@ export function ScheduledMessages() {
                   disabled={!canWrite || loadingCustomGroups || !customGroups.length}
                 >
                   {!customGroups.length && <option value="">No custom groups found</option>}
+                  {customGroupId && !customGroupNameById.has(customGroupId) && (
+                    <option value={customGroupId} disabled>
+                      Choose an available collection
+                    </option>
+                  )}
                   {customGroups.map(group => (
                     <option key={group.id} value={group.id}>
                       {group.name} ({group.groupIds.length} groups)
@@ -262,11 +364,12 @@ export function ScheduledMessages() {
                   <span>Repeat</span>
                   <select
                     value={scheduleType}
-                    onChange={event => setScheduleType(event.target.value as ScheduledMessageScheduleType)}
+                    onChange={event => setScheduleType(event.target.value as ScheduledMessageScheduleType | 'custom')}
                     disabled={!canWrite}
                   >
                     <option value="once">Does not repeat</option>
                     <option value="weekly">Weekly</option>
+                    {!editing && <option value="custom">Custom dates</option>}
                   </select>
                 </label>
               </div>
@@ -283,23 +386,71 @@ export function ScheduledMessages() {
                 </label>
               ) : (
                 <div className="scheduled-recurrence">
-                  <div className="form-group">
-                    <span>Repeat on</span>
-                    <div className="scheduled-weekdays">
-                      {WEEKDAYS.map(day => (
-                        <button
-                          key={day.value}
-                          type="button"
-                          className={recurrenceDays.includes(day.value) ? 'selected' : ''}
-                          onClick={() => toggleWeekday(day.value)}
-                          disabled={!canWrite}
-                          aria-pressed={recurrenceDays.includes(day.value)}
-                        >
-                          {day.label}
-                        </button>
-                      ))}
+                  {scheduleType === 'weekly' ? (
+                    <div className="form-group">
+                      <span>Repeat on</span>
+                      <div className="scheduled-weekdays">
+                        {WEEKDAYS.map(day => (
+                          <button
+                            key={day.value}
+                            type="button"
+                            className={recurrenceDays.includes(day.value) ? 'selected' : ''}
+                            onClick={() => toggleWeekday(day.value)}
+                            disabled={!canWrite}
+                            aria-pressed={recurrenceDays.includes(day.value)}
+                          >
+                            {day.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="form-group scheduled-custom-dates">
+                      <div className="scheduled-dates-header">
+                        <label htmlFor="scheduled-custom-date">Select dates</label>
+                        <span role="status">{customDates.length}/30 selected</span>
+                      </div>
+                      <input
+                        id="scheduled-custom-date"
+                        type="date"
+                        value={customDateInput}
+                        min={toLocalInput(new Date()).slice(0, 10)}
+                        disabled={!canWrite || customDates.length >= 30}
+                        aria-describedby="scheduled-custom-date-hint"
+                        onChange={event => {
+                          const { value, validity } = event.currentTarget;
+                          if (!value || !validity.valid || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                            setCustomDateInput(value);
+                            return;
+                          }
+                          setCustomDates(previous =>
+                            previous.includes(value) || previous.length >= 30 ? previous : [...previous, value].sort(),
+                          );
+                          setCustomDateInput('');
+                        }}
+                      />
+                      <p className="scheduled-hint" id="scheduled-custom-date-hint">
+                        Dates are added as you select them.
+                      </p>
+                      {customDates.length > 0 && (
+                        <ul className="scheduled-date-list" aria-label="Selected send dates">
+                          {customDates.map(date => (
+                            <li className="scheduled-date-chip" key={date}>
+                              <time dateTime={date}>{formatCalendarDate(date)}</time>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${formatCalendarDate(date)}`}
+                                onClick={() => setCustomDates(previous => previous.filter(value => value !== date))}
+                                disabled={!canWrite}
+                              >
+                                <X size={14} aria-hidden="true" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                   <label className="form-group">
                     <span>Send time</span>
                     <input
@@ -310,7 +461,10 @@ export function ScheduledMessages() {
                     />
                   </label>
                   <p className="scheduled-hint">
-                    Timezone: {timezone}. The server automatically schedules each next run.
+                    Timezone: {timezone}.{' '}
+                    {scheduleType === 'custom'
+                      ? 'The same time applies to every date. Each send appears separately in the schedule list.'
+                      : 'The server automatically schedules each next run.'}
                   </p>
                 </div>
               )}
@@ -436,14 +590,16 @@ export function ScheduledMessages() {
                 disabled={
                   !canWrite ||
                   createMutation.isPending ||
-                  !customGroupId ||
+                  !customGroupNameById.has(customGroupId) ||
+                  (scheduleType === 'once' && !scheduledAt) ||
                   !name.trim() ||
                   (messageType === 'text'
                     ? !text.trim()
                     : messageType === 'poll'
                       ? !pollQuestion.trim() || pollOptions.filter(option => option.trim()).length < 2
-                      : !mediaUrl.trim()) ||
-                  (scheduleType === 'weekly' && !recurrenceDays.length)
+                      : !mediaUrl.trim() && !editingMedia?.base64) ||
+                  (scheduleType === 'weekly' && (!recurrenceDays.length || !recurrenceTime)) ||
+                  (scheduleType === 'custom' && (!customDates.length || !recurrenceTime))
                 }
               >
                 {createMutation.isPending ? (
@@ -451,7 +607,7 @@ export function ScheduledMessages() {
                 ) : (
                   <CalendarClock size={17} />
                 )}
-                Schedule message
+                {editing ? 'Save changes' : rescheduling ? 'Reschedule message' : 'Schedule message'}
               </button>
             </div>
           </section>
@@ -465,15 +621,29 @@ export function ScheduledMessages() {
               </div>
               <CalendarClock size={22} />
             </div>
+            <div className="scheduled-status-filters" role="group" aria-label="Filter scheduled campaigns by status">
+              {(['all', 'pending', 'processing', 'completed'] as const).map(status => (
+                <button
+                  key={status}
+                  type="button"
+                  aria-pressed={statusFilter === status}
+                  onClick={() => setStatusFilter(status)}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
             {loadingSchedules ? (
               <div className="scheduled-inline-loading">
                 <Loader2 className="animate-spin" size={24} />
               </div>
-            ) : schedules.length === 0 ? (
-              <div className="scheduled-empty-list">No scheduled campaigns yet.</div>
+            ) : visibleSchedules.length === 0 ? (
+              <div className="scheduled-empty-list">
+                {statusFilter === 'all' ? 'No scheduled campaigns yet.' : `No ${statusFilter} campaigns.`}
+              </div>
             ) : (
               <div className="scheduled-list">
-                {schedules.map(schedule => (
+                {visibleSchedules.map(schedule => (
                   <article className="scheduled-card" key={schedule.id}>
                     <div>
                       <div className="scheduled-card-title">
@@ -505,16 +675,45 @@ export function ScheduledMessages() {
                         {schedule.error ? ` · ${schedule.error}` : ''}
                       </small>
                     </div>
-                    {(schedule.status === 'pending' || schedule.status === 'processing') && (
+                    <div className="scheduled-card-actions">
+                      {schedule.status === 'pending' && (
+                        <button
+                          className="btn-icon"
+                          type="button"
+                          onClick={() => loadCampaign(schedule, 'edit')}
+                          disabled={!canWrite || createMutation.isPending}
+                          aria-label={`Edit ${schedule.name}`}
+                          title="Edit schedule"
+                        >
+                          <Pencil size={17} />
+                        </button>
+                      )}
+                      {schedule.status === 'completed' && (
+                        <button
+                          className="btn-secondary"
+                          type="button"
+                          onClick={() => loadCampaign(schedule, 'reschedule')}
+                          disabled={!canWrite || createMutation.isPending}
+                          aria-label={`Reschedule ${schedule.name}`}
+                        >
+                          <CalendarClock size={16} aria-hidden="true" /> Reschedule
+                        </button>
+                      )}
                       <button
                         className="btn-icon danger"
-                        onClick={() => cancel(schedule.id, schedule.name)}
-                        disabled={!canWrite || cancelMutation.isPending}
-                        aria-label={`Cancel ${schedule.name}`}
+                        type="button"
+                        onClick={() => void remove(schedule.id, schedule.name)}
+                        disabled={!canWrite || deleteMutation.isPending || schedule.status === 'processing'}
+                        aria-label={`Delete ${schedule.name}`}
+                        title={
+                          schedule.status === 'processing'
+                            ? 'Delete is available after sending finishes'
+                            : 'Delete schedule'
+                        }
                       >
                         <Trash2 size={17} />
                       </button>
-                    )}
+                    </div>
                   </article>
                 ))}
               </div>

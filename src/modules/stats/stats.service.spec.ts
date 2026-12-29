@@ -138,6 +138,133 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
     await expect(service.getMessageStatsForRange(new Date('invalid'), boundary)).rejects.toThrow(RangeError);
   });
 
+  it('adds intended recipients per sent copy and reports missing group sizes', async () => {
+    await seedMessage({ chatId: 'first@g.us', metadata: { sentMemberCount: 30 } });
+    await seedMessage({ chatId: 'first@g.us', metadata: { sentMemberCount: 30 } });
+    await seedMessage({ chatId: 'second@g.us', metadata: { sentMemberCount: 40 } });
+    await seedMessage({ chatId: 'unknown@g.us' });
+    await seedMessage({ chatId: '123@c.us' });
+    await seedMessage({ chatId: 'first@g.us', status: MessageStatus.FAILED, metadata: { sentMemberCount: 30 } });
+    const { summary } = await service.getMessageStats('24h');
+    expect(summary).toMatchObject({ sentRecipients: 101, unknownSentAudienceMessages: 1 });
+    const scoped = await service.getMessageStats('24h', ['first@g.us'], ['s1']);
+    expect(scoped.summary).toMatchObject({ sentRecipients: 60, unknownSentAudienceMessages: 0 });
+  });
+
+  it('aggregates duplicate outgoing message content without returning group identifiers', async () => {
+    const since = new Date('2026-10-01T00:00:00.000Z');
+    const until = new Date('2026-10-08T00:00:00.000Z');
+    await seedMessage({
+      createdAt: new Date('2026-10-02T00:00:00.000Z'),
+      chatId: 'first@g.us',
+      waMessageId: 'sent-1',
+      body: 'Same update',
+      deliveryCount: 5,
+      readCount: 3,
+      reactionCount: 2,
+      metadata: { sentMemberCount: 6, reactions: { voter1: '😂', voter2: '👍' } },
+    });
+    await seedMessage({
+      createdAt: new Date('2026-10-02T02:00:00.000Z'),
+      chatId: 'second@g.us',
+      body: 'Same update',
+      deliveryCount: 4,
+      readCount: 2,
+      reactionCount: 0,
+      metadata: { sentMemberCount: 5 },
+    });
+    await seedMessage({
+      createdAt: new Date('2026-10-02T19:00:00.000Z'),
+      chatId: 'first@g.us',
+      body: 'Same update',
+    });
+    await seedMessage({
+      createdAt: new Date('2026-10-03T01:00:00.000Z'),
+      chatId: 'first@g.us',
+      direction: MessageDirection.INCOMING,
+      metadata: { quotedMessage: { id: 'sent-1' } },
+    });
+    await seedMessage({
+      createdAt: new Date('2026-10-04T00:00:00.000Z'),
+      chatId: 'third@g.us',
+      type: 'poll',
+      body: '📊 Choose one',
+      metadata: {
+        poll: {
+          question: 'Choose one',
+          options: ['A', 'B'],
+          votes: { voter1: ['A', 'B'], voter2: ['B'], voter3: [], voter4: [''] },
+        },
+      },
+    });
+    await seedMessage({
+      createdAt: new Date('2026-10-04T02:00:00.000Z'),
+      chatId: 'fourth@g.us',
+      type: 'poll',
+      body: 'Choose one',
+      metadata: { poll: { question: 'Choose one', options: ['A', 'B'], votes: { voter1: ['A'], voter5: ['B'] } } },
+    });
+
+    const result = await service.getIndividualMessageAnalyticsForRange(since, until);
+
+    expect(result.find(row => row.messageType === 'text')).toEqual({
+      messageType: 'text',
+      messageText: 'Same update',
+      messageDate: '2026-10-02',
+      firstSentAt: '2026-10-02T00:00:00.000Z',
+      lastSentAt: '2026-10-02T02:00:00.000Z',
+      sentAt: '2026-10-02T01:00:00.000Z',
+      sentMemberCount: 11,
+      replyCount: 1,
+      sentCount: 2,
+      deliveredCount: 9,
+      readCount: 5,
+      reactedMessages: 1,
+      reactionCount: 2,
+      reactionBreakdown: [
+        { emoji: '👍', count: 1 },
+        { emoji: '😂', count: 1 },
+      ],
+      pollOptionVotes: [],
+      pollMemberCount: null,
+    });
+    expect(result.find(row => row.messageType === 'text' && row.messageDate === '2026-10-03')).toMatchObject({
+      sentCount: 1,
+      sentMemberCount: null,
+      replyCount: 0,
+    });
+    expect(result.find(row => row.messageType === 'poll')).toMatchObject({
+      pollMemberCount: 3,
+      pollOptionVotes: [
+        { option: 'A', voterCount: 2 },
+        { option: 'B', voterCount: 3 },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain('voter1');
+    expect(JSON.stringify(result)).not.toContain('@g.us');
+    const filtered = await service.getIndividualMessageAnalyticsForRange(since, until, ['s1'], ['second@g.us']);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]).toMatchObject({ sentCount: 1, sentMemberCount: 5, replyCount: 0 });
+  });
+
+  it('excludes saved self-receipts from message-wise delivery and read exports', async () => {
+    await seedMessage({
+      chatId: 'two-members@g.us',
+      from: '628111',
+      createdAt: new Date('2026-10-02T00:00:00Z'),
+      deliveryCount: 2,
+      readCount: 2,
+      deliveredTo: ['628111@c.us', '628222@c.us'],
+      readBy: ['628111@s.whatsapp.net', '628222@c.us'],
+      metadata: { sentMemberCount: 1 },
+    });
+    const rows = await service.getIndividualMessageAnalyticsForRange(
+      new Date('2026-10-01T00:00:00Z'),
+      new Date('2026-10-03T00:00:00Z'),
+    );
+    expect(rows).toEqual([expect.objectContaining({ sentMemberCount: 1, deliveredCount: 1, readCount: 1 })]);
+  });
+
   it('aggregates a saved target audience within its owning session only', async () => {
     await ds
       .getRepository(Session)
@@ -222,7 +349,7 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
 
     const stats = await service.getMessageStats('24h');
 
-    expect(stats.summary).toEqual({
+    expect(stats.summary).toMatchObject({
       sent: 2,
       received: 2,
       interactions: 3,
@@ -275,7 +402,7 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
 
     const stats = await service.getMessageStats('24h', undefined, ['s1']);
 
-    expect(stats.summary).toEqual({
+    expect(stats.summary).toMatchObject({
       sent: 1,
       received: 1,
       interactions: 1,
@@ -375,7 +502,7 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
 
     const stats = await service.getMessageStats('24h', ['alpha@g.us', 'beta@g.us', 'alpha@g.us']);
 
-    expect(stats.summary).toEqual({
+    expect(stats.summary).toMatchObject({
       sent: 3,
       received: 1,
       interactions: 3,
@@ -493,7 +620,7 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
     expect(result.days).toBe(7);
     expect(result.groupIds).toEqual(['alpha@g.us', 'beta@g.us']);
     expect(new Date(result.windowEnd).getTime() - new Date(result.windowStart).getTime()).toBe(7 * 24 * 60 * 60 * 1000);
-    expect(result.analytics.summary).toEqual({
+    expect(result.analytics.summary).toMatchObject({
       sent: 1,
       received: 1,
       interactions: 2,

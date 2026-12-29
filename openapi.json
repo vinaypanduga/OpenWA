@@ -5497,6 +5497,50 @@
         ]
       }
     },
+    "/api/sessions/{sessionId}/scheduled-messages/custom-dates": {
+      "post": {
+        "operationId": "ScheduledMessageController_createCustomDates",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomDateSchedulesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledMessageResponseDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Schedule a message on selected dates at one local time",
+        "tags": [
+          "scheduled-messages"
+        ]
+      }
+    },
     "/api/sessions/{sessionId}/scheduled-messages/{id}": {
       "get": {
         "operationId": "ScheduledMessageController_findOne",
@@ -5527,6 +5571,53 @@
           "scheduled-messages"
         ]
       },
+      "patch": {
+        "operationId": "ScheduledMessageController_edit",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScheduledMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledMessageResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Edit a pending scheduled campaign",
+        "tags": [
+          "scheduled-messages"
+        ]
+      },
       "delete": {
         "operationId": "ScheduledMessageController_cancel",
         "parameters": [
@@ -5553,6 +5644,38 @@
           }
         },
         "summary": "Cancel a pending or processing scheduled campaign",
+        "tags": [
+          "scheduled-messages"
+        ]
+      }
+    },
+    "/api/sessions/{sessionId}/scheduled-messages/{id}/record": {
+      "delete": {
+        "operationId": "ScheduledMessageController_remove",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Schedule removed"
+          }
+        },
+        "summary": "Remove a schedule that is not processing from the list",
         "tags": [
           "scheduled-messages"
         ]
@@ -7960,6 +8083,68 @@
           }
         },
         "summary": "Get message statistics with time series",
+        "tags": [
+          "statistics"
+        ]
+      }
+    },
+    "/api/stats/messages/export": {
+      "get": {
+        "operationId": "StatsController_exportMessageAnalytics",
+        "parameters": [
+          {
+            "name": "period",
+            "required": false,
+            "in": "query",
+            "description": "Time window for the returned series.",
+            "schema": {
+              "default": "24h",
+              "type": "string",
+              "enum": [
+                "24h",
+                "3d",
+                "7d",
+                "30d"
+              ]
+            }
+          },
+          {
+            "name": "groupId",
+            "required": false,
+            "in": "query",
+            "description": "Limit every returned metric to one WhatsApp group chat.",
+            "schema": {
+              "maxLength": 255,
+              "pattern": "^[^@\\s]+@g\\.us$",
+              "example": "120363000000000000@g.us",
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupIds",
+            "required": false,
+            "in": "query",
+            "description": "Limit every returned metric to multiple WhatsApp group chats. Repeat the query parameter for each group.",
+            "schema": {
+              "minItems": 1,
+              "maxItems": 200,
+              "example": [
+                "120363000000000000@g.us",
+                "120363000000000001@g.us"
+              ],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Message-wise analytics for the requested period and group filters."
+          }
+        },
+        "summary": "Get daily outgoing message analytics for dashboard export",
         "tags": [
           "statistics"
         ]
@@ -14508,6 +14693,77 @@
           "status",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "CreateCustomDateSchedulesDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name shown in the scheduled-message list",
+            "example": "Weekly parent update"
+          },
+          "customGroupId": {
+            "type": "string",
+            "description": "Saved custom group collection ID"
+          },
+          "messageType": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "document",
+              "poll"
+            ],
+            "example": "video"
+          },
+          "content": {
+            "$ref": "#/components/schemas/ScheduledMessageContentDto"
+          },
+          "minDelaySeconds": {
+            "type": "number",
+            "description": "Minimum random delay between groups in seconds",
+            "default": 2,
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "maxDelaySeconds": {
+            "type": "number",
+            "description": "Maximum random delay between groups in seconds",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "dates": {
+            "example": [
+              "2027-01-05",
+              "2027-01-12"
+            ],
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "time": {
+            "type": "string",
+            "example": "10:00"
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata"
+          }
+        },
+        "required": [
+          "name",
+          "customGroupId",
+          "messageType",
+          "content",
+          "dates",
+          "time",
+          "timezone"
         ]
       },
       "HealthCheckResponseDto": {
