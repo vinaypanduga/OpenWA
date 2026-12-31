@@ -152,6 +152,33 @@ describe('MessageSendService', () => {
     service = module.get<MessageSendService>(MessageSendService);
   });
 
+  it('records a fresh recipient count for each successful group send', async () => {
+    const chatId = '120@g.us';
+    const participants = ['sender@lid', 'member1@lid', 'member2@lid'].map(id => ({ id }));
+    const getGroupInfo = jest
+      .fn()
+      .mockResolvedValueOnce({ participants })
+      .mockResolvedValueOnce({ participants: [...participants, { id: 'member3@lid' }] });
+    Object.assign(mockEngine, { getGroupInfo });
+    const update = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setParameter: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+    Object.assign(repository, {
+      manager: { dataSource: { options: { type: 'better-sqlite3' } } },
+      createQueryBuilder: jest.fn().mockReturnValue(update),
+    });
+
+    await service.sendText('sess-1', { chatId, text: 'First' });
+    await service.sendText('sess-1', { chatId, text: 'Second' });
+
+    expect(getGroupInfo.mock.calls).toEqual([[chatId], [chatId]]);
+    expect(update.setParameter.mock.calls).toEqual([['members', 2], ['members', 3]]);
+  });
+
   // ── sendText ──────────────────────────────────────────────────────
 
   describe('auto-typing before send (SIMULATE_TYPING, on by default)', () => {

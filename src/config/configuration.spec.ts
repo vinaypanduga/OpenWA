@@ -273,6 +273,7 @@ describe('configuration stats namespace', () => {
     'BIGQUERY_MESSAGE_TABLE_ID',
     'BIGQUERY_LOCATION',
     'BIGQUERY_ANALYTICS_EXPORT_START_AT',
+    'BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST',
     'BIGQUERY_NORMAL_SESSION_IDS',
     'BIGQUERY_API_SESSION_IDS',
     'DASHBOARD_PRIMARY_ALLOWED_SESSIONS',
@@ -306,6 +307,7 @@ describe('configuration stats namespace', () => {
       messageTableId: '',
       location: 'US',
       startAt: '',
+      sundayIst: false,
       normalSessionIds: '',
       apiSessionIds: '',
     });
@@ -327,9 +329,13 @@ describe('configuration stats namespace', () => {
       messageTableId: 'wa_message_wise_analytics',
       location: 'australia-southeast1',
       startAt: '2026-09-28T00:00:00.000Z',
+      sundayIst: false,
       normalSessionIds: 'normal-1,normal-2',
       apiSessionIds: 'api-1',
     });
+    delete process.env.BIGQUERY_ANALYTICS_EXPORT_START_AT;
+    process.env.BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST = 'true';
+    expect(configuration().stats.bigQueryExport.sundayIst).toBe(true);
   });
 });
 

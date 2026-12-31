@@ -231,6 +231,8 @@ describe('AuthService', () => {
       delete process.env.DASHBOARD_LOGIN_PASSWORD;
       delete process.env.DASHBOARD_SECONDARY_LOGIN_EMAIL;
       delete process.env.DASHBOARD_SECONDARY_LOGIN_PASSWORD;
+      delete process.env.DASHBOARD_PROGRAM_LOGIN_EMAIL;
+      delete process.env.DASHBOARD_PROGRAM_LOGIN_PASSWORD;
       delete process.env.DASHBOARD_PRIMARY_ALLOWED_SESSIONS;
       delete process.env.DASHBOARD_SECONDARY_ALLOWED_SESSIONS;
       jest.restoreAllMocks();
@@ -293,6 +295,32 @@ describe('AuthService', () => {
         }),
       );
       expect(dashboardSessions.issue).toHaveBeenCalledWith('secondary-dashboard-key', expect.any(String));
+    });
+
+    it('issues the program login an independent dashboard token for the primary WhatsApp session', async () => {
+      process.env.DASHBOARD_PROGRAM_LOGIN_EMAIL = 'program@example.com';
+      process.env.DASHBOARD_PROGRAM_LOGIN_PASSWORD = 'program-password';
+      process.env.DASHBOARD_PRIMARY_ALLOWED_SESSIONS = 'primary-session';
+      const programKey = createMockApiKey({ id: 'program-key', keyPrefix: 'dash_login_3', role: ApiKeyRole.OPERATOR });
+      jest.mocked(repository.findOne).mockResolvedValueOnce(null);
+      jest.mocked(repository.create).mockReturnValue(programKey);
+      jest.mocked(repository.save).mockResolvedValue(programKey);
+      Object.assign(service, { dashboardSessions });
+
+      await expect(service.loginDashboard('PROGRAM@example.com', 'wrong-password')).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      await expect(service.loginDashboard('PROGRAM@example.com', 'program-password')).resolves.toMatchObject({
+        role: 'program',
+      });
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          keyPrefix: 'dash_login_3',
+          allowedSessions: ['primary-session'],
+          role: ApiKeyRole.OPERATOR,
+        }),
+      );
+      expect(dashboardSessions.issue).toHaveBeenCalledWith('program-key', expect.any(String));
     });
 
     it('creates and persists exactly one replacement when the bootstrap file is missing', async () => {

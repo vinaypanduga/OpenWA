@@ -73,16 +73,6 @@ export interface SaveOutgoingMessageData {
 @Injectable()
 export class MessageSendService {
   private readonly logger = createLogger('MessageSend');
-  private readonly audienceCache = new WeakMap<
-    IWhatsAppEngine,
-    Map<
-      string,
-      {
-        expiresAt: number;
-        count: Promise<number | undefined>;
-      }
-    >
-  >();
 
   constructor(
     @InjectRepository(Message, 'data')
@@ -685,32 +675,19 @@ export class MessageSendService {
     if (!message.chatId?.endsWith('@g.us')) return;
     const engine = this.engines.get?.(message.sessionId);
     if (!engine?.getGroupInfo) return;
-    let cached = this.audienceCache.get(engine);
-    if (!cached) {
-      cached = new Map();
-      this.audienceCache.set(engine, cached);
-    }
-    let entry = cached.get(message.chatId);
-    if (!entry || entry.expiresAt <= Date.now()) {
-      if (cached.size >= 500) cached.delete(cached.keys().next().value!);
-      const lookup = Promise.resolve()
-        .then(() => engine.getGroupInfo(message.chatId))
-        .then(group => {
-          const size = new Set(group?.participants.map(participant => participant.id).filter(Boolean)).size;
-          return size ? size - 1 : undefined;
-        })
-        .catch(() => undefined);
-      const timer = new AbortController();
-      const timeout = delay(2000, undefined, { signal: timer.signal, ref: false }).catch(() => undefined);
-      entry = {
-        expiresAt: Date.now() + 30_000,
-        count: Promise.race([lookup, timeout]).finally(() => timer.abort()),
-      };
-      cached.set(message.chatId, entry);
-    }
-    const count = await entry.count;
-    if (count === undefined) return;
+    const snapshot = this.persistSentAudience(message, engine);
+    const timer = new AbortController();
+    const responseBudget = delay(2000, undefined, { signal: timer.signal, ref: false }).catch(() => undefined);
+    // A slower roster response can still be persisted without holding up the send response.
+    await Promise.race([snapshot, responseBudget]).finally(() => timer.abort());
+  }
+
+  private async persistSentAudience(message: Message, engine: IWhatsAppEngine): Promise<void> {
     try {
+      const group = await engine.getGroupInfo(message.chatId);
+      const members = new Set(group?.participants.map(participant => participant.id).filter(Boolean));
+      if (!members.size) return;
+      const count = members.size - 1;
       const postgres = this.messageRepository.manager.dataSource.options.type === 'postgres';
       await this.messageRepository
         .createQueryBuilder()

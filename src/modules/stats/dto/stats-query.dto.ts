@@ -1,6 +1,6 @@
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsOptional, IsIn, IsString, Matches, MaxLength } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 
 export class StatsQueryDto {
   // The Nest swagger CLI plugin is not enabled for this project, so a class-validator decorator alone
@@ -44,4 +44,20 @@ export class StatsQueryDto {
   @MaxLength(255, { each: true })
   @Matches(/^[^@\s]+@g\.us$/, { each: true })
   groupIds?: string[];
+}
+
+export class StatsGroupSelectionDto extends PickType(StatsQueryDto, ['period'] as const) {
+  @ApiProperty({
+    description: 'WhatsApp group IDs to include in the analytics.',
+    type: [String],
+    minItems: 1,
+    maxItems: 5000,
+  })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(5000)
+  @IsString({ each: true })
+  @MaxLength(255, { each: true })
+  @Matches(/^[^@\s]+@g\.us$/, { each: true })
+  groupIds!: string[];
 }

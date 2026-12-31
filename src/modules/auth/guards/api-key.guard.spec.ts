@@ -84,6 +84,23 @@ describe('ApiKeyGuard', () => {
     guard = buildGuard();
   });
 
+  it.each([
+    ['GET', '/api/sessions', true],
+    ['GET', '/api/sessions/:sessionId/custom-groups', true],
+    ['POST', '/api/sessions/:sessionId/scheduled-messages', true],
+    ['POST', '/api/sessions/:sessionId/messages/send-text', true],
+    ['POST', '/api/sessions', false],
+    ['POST', '/api/sessions/:sessionId/logout', false],
+    ['GET', '/api/sessions/:sessionId/templates', false],
+    ['GET', '/api/audit', false],
+  ])('checks program-dashboard access for %s %s', async (method, path, allowed) => {
+    authService.validateApiKey!.mockResolvedValue(createMockApiKey({ keyPrefix: 'dash_login_3', dashboardSession: true }));
+    const context = createMockContext({ 'x-api-key': 'owa_ds_program' });
+    Object.assign(context.switchToHttp().getRequest(), { method, route: { path } });
+    if (allowed) await expect(guard.canActivate(context)).resolves.toBe(true);
+    else await expect(guard.canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('should allow access to @Public() routes without API key', async () => {
     reflector.getAllAndOverride.mockReturnValueOnce(true); // isPublic = true
 

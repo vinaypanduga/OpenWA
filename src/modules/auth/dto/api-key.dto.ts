@@ -11,6 +11,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ApiKeyRole } from '../entities/api-key.entity';
+import { dashboardRoles, type DashboardRole } from '../program-dashboard-access';
 import { IsIpOrCidrConstraint } from './is-ip-or-cidr.validator';
 
 export class CreateApiKeyDto {
@@ -113,8 +114,8 @@ export class ValidateApiKeyResponseDto {
   @ApiProperty({ description: 'Whether the presented API key is valid.', example: true })
   valid!: boolean;
 
-  @ApiPropertyOptional({ enum: ApiKeyRole, description: "The key's role; present only when valid." })
-  role?: ApiKeyRole;
+  @ApiPropertyOptional({ enum: dashboardRoles, description: "The key's role; present only when valid." })
+  role?: DashboardRole;
 }
 
 /** Credentials configured by the operator for dashboard-only sign-in. */
@@ -136,8 +137,8 @@ export class DashboardLoginResponseDto {
   @ApiProperty({ description: 'Revocable dashboard session token used after sign-in.' })
   apiKey!: string;
 
-  @ApiProperty({ enum: ApiKeyRole })
-  role!: ApiKeyRole;
+  @ApiProperty({ enum: dashboardRoles })
+  role!: DashboardRole;
 }
 
 export class UpdateApiKeyDto {

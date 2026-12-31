@@ -1,5 +1,7 @@
 // Role types for RBAC
-export type UserRole = 'admin' | 'operator' | 'viewer';
+export type UserRole = 'admin' | 'operator' | 'viewer' | 'program';
+
+export const programPages = new Set(['dashboard', 'chats', 'customGroups', 'scheduledMessages', 'messageTester']);
 
 export interface RoleContextType {
   role: UserRole | null;

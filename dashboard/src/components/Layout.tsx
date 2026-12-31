@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { type UserRole } from '../hooks/useRole';
+import { programPages } from '../types/role';
 import { languageOptions, resolveSupportedLanguage, rtlLanguages, type SupportedLanguage } from '../i18n';
 import { healthApi } from '../services/api';
 import { appAssetUrl } from '../utils/appBase';
@@ -113,7 +114,9 @@ export function Layout({ onLogout, userRole }: LayoutProps) {
   const navItems = useMemo(
     () =>
       allNavItems.filter(
-        item => (!item.adminOnly || userRole === 'admin') && (!item.operatorOnly || userRole === 'operator'),
+        item => userRole === 'program'
+          ? programPages.has(item.page)
+          : (!item.adminOnly || userRole === 'admin') && (!item.operatorOnly || userRole === 'operator'),
       ),
     [userRole],
   );

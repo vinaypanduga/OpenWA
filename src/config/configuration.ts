@@ -125,6 +125,7 @@ export default () => ({
       messageTableId: process.env.BIGQUERY_MESSAGE_TABLE_ID || '',
       location: process.env.BIGQUERY_LOCATION || 'US',
       startAt: process.env.BIGQUERY_ANALYTICS_EXPORT_START_AT || '',
+      sundayIst: process.env.BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST === 'true',
       normalSessionIds: process.env.BIGQUERY_NORMAL_SESSION_IDS || process.env.DASHBOARD_PRIMARY_ALLOWED_SESSIONS || '',
       apiSessionIds: process.env.BIGQUERY_API_SESSION_IDS || process.env.DASHBOARD_SECONDARY_ALLOWED_SESSIONS || '',
     },

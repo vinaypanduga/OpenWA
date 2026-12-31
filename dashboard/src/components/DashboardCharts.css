@@ -366,8 +366,7 @@
   font-weight: 700;
 }
 
-.dashboard-charts .sent-message-interactions-heading small,
-.dashboard-charts .sent-message-interactions p {
+.dashboard-charts .sent-message-interactions-heading small {
   color: var(--text-muted);
   font-size: 0.75rem;
 }
@@ -431,13 +430,6 @@
 .dashboard-charts .sent-message-interactions-values strong {
   color: var(--text-primary);
   font-size: 1.35rem;
-}
-
-.dashboard-charts .sent-message-interactions p {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0.7rem 0 0;
 }
 
 .dashboard-charts .sent-message-reactions {

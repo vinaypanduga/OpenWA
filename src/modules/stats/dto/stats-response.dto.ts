@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * Response shapes for the statistics routes — the raw handler value, no envelope.
@@ -58,10 +58,22 @@ export class TimeSeriesPointDto {
 
 export class MessageAnalyticsSummaryDto {
   @ApiProperty({ description: 'Outgoing messages recorded during the period.', example: 120 }) sent!: number;
-  @ApiProperty({ description: 'Sum of known intended recipients across successful sends.', example: 320 })
-  sentRecipients!: number;
-  @ApiProperty({ description: 'Successful sends without a recorded audience size.', example: 2 })
-  unknownSentAudienceMessages!: number;
+  @ApiPropertyOptional({
+    description: 'Exact intended recipients across successful sends, or null when an audience size is unknown.',
+    type: Number,
+    nullable: true,
+    example: 320,
+  })
+  sentRecipients?: number | null;
+  @ApiPropertyOptional({
+    description: 'Exact recipient subtotal for sends with known audience sizes, or null when none are known.',
+    type: Number,
+    nullable: true,
+    example: 120,
+  })
+  recordedSentRecipients?: number | null;
+  @ApiPropertyOptional({ description: 'Successful sends without a recorded audience size.', example: 2 })
+  unknownSentAudienceMessages?: number;
   @ApiProperty({ description: 'Incoming messages recorded during the period.', example: 85 }) received!: number;
   @ApiProperty({ description: 'Distinct session-and-chat pairs with message activity during the period.', example: 42 })
   interactions!: number;

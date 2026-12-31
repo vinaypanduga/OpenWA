@@ -23,7 +23,7 @@ export function RoleProvider({ children }: { children: ReactNode }) {
     isAdmin: role === 'admin',
     isOperator: role === 'operator',
     isViewer: role === 'viewer',
-    canWrite: role === 'admin' || role === 'operator',
+    canWrite: role === 'admin' || role === 'operator' || role === 'program',
   };
 
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;

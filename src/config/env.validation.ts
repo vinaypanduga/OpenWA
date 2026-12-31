@@ -405,6 +405,7 @@ export function validateEnv(config: EnvConfig): EnvConfig {
     // 7-day analytics export. A typo would silently leave an expected reporting feed
     // disabled, so treat it like the other exact opt-in booleans.
     'BIGQUERY_ANALYTICS_EXPORT_ENABLED',
+    'BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST',
     // DELIBERATELY NOT LISTED. `MCP_READONLY` is read `!== 'false'` and mcp.server.spec.ts asserts
     // that `yes` keeps it read-only — a tolerance the repo tests on purpose. `PUPPETEER_HEADLESS` is
     // read `!== 'false'` and `new` is a real Puppeteer value that works today. Both fail toward the
@@ -441,6 +442,9 @@ export function validateEnv(config: EnvConfig): EnvConfig {
   if (bigQueryStartAt && !Number.isFinite(Date.parse(bigQueryStartAt))) {
     errors.push('BIGQUERY_ANALYTICS_EXPORT_START_AT must be a valid ISO-8601 timestamp');
   }
+  if (bigQueryEnabled && bigQueryStartAt && config['BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST'] === 'true') {
+    errors.push('BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST cannot be combined with BIGQUERY_ANALYTICS_EXPORT_START_AT');
+  }
   const parseSessionIds = (key: string, value: string | undefined): string[] => {
     if (!value) return [];
     const ids = value.split(',').map(id => id.trim());
@@ -471,6 +475,25 @@ export function validateEnv(config: EnvConfig): EnvConfig {
   }
   if (primaryDashboardEmail && secondaryDashboardEmail === primaryDashboardEmail) {
     errors.push('DASHBOARD_SECONDARY_LOGIN_EMAIL must differ from DASHBOARD_LOGIN_EMAIL');
+  }
+  const programDashboardEmail = str('DASHBOARD_PROGRAM_LOGIN_EMAIL')?.toLowerCase();
+  const programDashboardPassword = str('DASHBOARD_PROGRAM_LOGIN_PASSWORD');
+  if (Boolean(programDashboardEmail) !== Boolean(programDashboardPassword)) {
+    errors.push('DASHBOARD_PROGRAM_LOGIN_EMAIL and DASHBOARD_PROGRAM_LOGIN_PASSWORD must be configured together');
+  }
+  if (programDashboardEmail) {
+    if ([primaryDashboardEmail, secondaryDashboardEmail].includes(programDashboardEmail)) {
+      errors.push('DASHBOARD_PROGRAM_LOGIN_EMAIL must differ from the other dashboard login emails');
+    }
+    const primaryScope = new Set(
+      str('DASHBOARD_PRIMARY_ALLOWED_SESSIONS')
+        ?.split(',')
+        .map(id => id.trim())
+        .filter(Boolean),
+    );
+    if (primaryScope.size !== 1) {
+      errors.push('Program dashboard login requires exactly one session in DASHBOARD_PRIMARY_ALLOWED_SESSIONS');
+    }
   }
 
   // The Custom Groups Supabase importer is enabled by supplying URL + service-role key. Reject partial

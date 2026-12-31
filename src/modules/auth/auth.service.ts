@@ -20,6 +20,7 @@ import { createLogger } from '../../common/services/logger.service';
 import { readBootstrapKey, removeBootstrapKey, writeBootstrapKey } from './bootstrap-key-file';
 import { ApiKeyUsageTracker } from './api-key-usage-tracker.service';
 import { EventsGateway, type ApiKeyEvictionReason } from '../events/events.gateway';
+import { dashboardRole, type DashboardRole, PROGRAM_DASHBOARD_KEY_PREFIX } from './program-dashboard-access';
 import {
   DashboardSessionService,
   DASHBOARD_SESSION_PREFIX,
@@ -178,7 +179,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     return timingSafeEqual(valueHash, expectedHash);
   }
 
-  async loginDashboard(email: string, password: string): Promise<{ apiKey: string; role: ApiKeyRole }> {
+  async loginDashboard(email: string, password: string): Promise<{ apiKey: string; role: DashboardRole }> {
+    const programEmail = process.env.DASHBOARD_PROGRAM_LOGIN_EMAIL?.trim().toLowerCase();
+    const programPassword = process.env.DASHBOARD_PROGRAM_LOGIN_PASSWORD;
     const secondaryEmail = process.env.DASHBOARD_SECONDARY_LOGIN_EMAIL?.trim().toLowerCase();
     const secondaryPassword = process.env.DASHBOARD_SECONDARY_LOGIN_PASSWORD;
     const suppliedEmail = email.trim().toLowerCase();
@@ -191,7 +194,20 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     let key: ApiKey;
     let credentialVersion: string;
-    if (isSecondary && secondaryEmail && secondaryPassword) {
+    if (programEmail && programPassword && this.constantTimeMatches(suppliedEmail, programEmail)) {
+      if (!this.constantTimeMatches(password, programPassword))
+        throw new UnauthorizedException('Invalid email or password');
+      const programScope = dashboardSessionScope('DASHBOARD_PRIMARY_ALLOWED_SESSIONS');
+      if (programScope?.length !== 1)
+        throw new ServiceUnavailableException('Program dashboard session is not configured');
+      key = await this.getOrCreateDashboardIdentity(
+        PROGRAM_DASHBOARD_KEY_PREFIX,
+        'Program Dashboard Login',
+        ApiKeyRole.OPERATOR,
+        programScope,
+      );
+      credentialVersion = dashboardCredentialVersion(programEmail, programPassword);
+    } else if (isSecondary && secondaryEmail && secondaryPassword) {
       key = await this.getOrCreateDashboardIdentity(
         SECONDARY_DASHBOARD_KEY_PREFIX,
         'Secondary Dashboard Login',
@@ -219,7 +235,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (!this.dashboardSessions) throw new ServiceUnavailableException('Dashboard sessions unavailable');
     const issued = await this.dashboardSessions.issue(key.id, credentialVersion);
     for (const hash of issued.evicted) this.evictDashboardSockets(hash);
-    return { apiKey: issued.token, role: key.role };
+    return { apiKey: issued.token, role: dashboardRole(key) };
   }
 
   /** Provision a dashboard-only principal; its opaque key is never returned as an API credential. */
@@ -306,7 +322,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Restore and revalidate a dashboard key from its encrypted persistent cookie. */
-  async restoreDashboardSession(token: string): Promise<{ apiKey: string; role: ApiKeyRole }> {
+  async restoreDashboardSession(token: string): Promise<{ apiKey: string; role: DashboardRole }> {
     try {
       const [version, ivPart, ciphertextPart, tagPart] = token.split('.');
       if (version !== 'v1' || !ivPart || !ciphertextPart || !tagPart) throw new Error('Malformed token');
@@ -324,7 +340,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
         throw new UnauthorizedException('Please sign in again');
       }
       const apiKey = await this.validateApiKey(rawKey);
-      return { apiKey: rawKey, role: apiKey.role };
+      return { apiKey: rawKey, role: dashboardRole(apiKey) };
     } catch {
       throw new UnauthorizedException('Dashboard login session is invalid or expired');
     }
@@ -720,6 +736,15 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
       throw new UnauthorizedException('API key has expired');
+    }
+
+    if (apiKey.keyPrefix === PROGRAM_DASHBOARD_KEY_PREFIX) {
+      const programScope = dashboardSessionScope('DASHBOARD_PRIMARY_ALLOWED_SESSIONS');
+      if (!isDashboardSession || programScope?.length !== 1) {
+        throw new UnauthorizedException('Program dashboard session is not configured');
+      }
+      apiKey.allowedSessions = programScope;
+      apiKey.role = ApiKeyRole.OPERATOR;
     }
 
     // Check IP whitelist (fail closed: if a whitelist is configured but the client

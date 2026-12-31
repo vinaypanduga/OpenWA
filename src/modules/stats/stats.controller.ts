@@ -13,7 +13,7 @@ import {
 import { ApiBody, ApiParam, ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MessageStatsResponseDto, OverviewStatsResponseDto, SessionStatsResponseDto } from './dto/stats-response.dto';
 import { StatsService } from './stats.service';
-import { StatsQueryDto } from './dto/stats-query.dto';
+import { StatsGroupSelectionDto, StatsQueryDto } from './dto/stats-query.dto';
 import { CurrentApiKey } from '../auth/decorators/auth.decorators';
 import { ApiKey, ApiKeyRole } from '../auth/entities/api-key.entity';
 import { GroupAnalyticsRequestDto, GroupAnalyticsResponseDto } from './dto/group-analytics.dto';
@@ -58,6 +58,22 @@ export class StatsController {
     return this.statsService.getMessageStats(query.period || '24h', groupIds.length ? groupIds : undefined, sessionIds);
   }
 
+  @Post('messages')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get message statistics for a group selection' })
+  @ApiResponse({
+    status: 200,
+    description: 'Message statistics for the selected groups.',
+    type: MessageStatsResponseDto,
+  })
+  async getSelectedGroupMessageStats(@Body() selection: StatsGroupSelectionDto, @CurrentApiKey() apiKey?: ApiKey) {
+    return this.statsService.getMessageStats(
+      selection.period || '24h',
+      selection.groupIds,
+      this.analyticsSessionScope(apiKey),
+    );
+  }
+
   @Get('messages/export')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Get daily outgoing message analytics for dashboard export' })
@@ -66,6 +82,19 @@ export class StatsController {
     const sessionIds = this.analyticsSessionScope(apiKey);
     const groupIds = [...(query.groupIds ?? []), ...(query.groupId ? [query.groupId] : [])];
     return this.statsService.getIndividualMessageAnalytics(query.period || '24h', sessionIds, groupIds);
+  }
+
+  @Post('messages/export')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Get daily outgoing message analytics for a group selection' })
+  @ApiResponse({ status: 200, description: 'Message-wise analytics for the selected groups.' })
+  async exportSelectedGroupMessageAnalytics(@Body() selection: StatsGroupSelectionDto, @CurrentApiKey() apiKey?: ApiKey) {
+    return this.statsService.getIndividualMessageAnalytics(
+      selection.period || '24h',
+      this.analyticsSessionScope(apiKey),
+      selection.groupIds,
+    );
   }
 
   @Get('sessions/:sessionId')

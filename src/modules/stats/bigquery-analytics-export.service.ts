@@ -12,7 +12,9 @@ import {
   TargetAudienceAnalyticsSummary,
 } from './stats.service';
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
+const INDIA_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 const EXPORT_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const BIGQUERY_ID = /^[A-Za-z_][A-Za-z0-9_]{0,1023}$/;
 const TARGET_AUDIENCE_FIELD = { name: 'target_audience', type: 'STRING', mode: 'NULLABLE' } as const;
@@ -29,6 +31,7 @@ interface BigQueryExportSettings {
   tableId: string;
   messageTableId: string;
   location: string;
+  sundayIst: boolean;
   startAt?: Date;
   normalSessionIds: string[];
   apiSessionIds: string[];
@@ -53,6 +56,13 @@ function sevenDayWindowEndingAt(end: Date): AnalyticsExportWindow {
   const start = new Date(end.getTime() - SEVEN_DAYS_MS);
   const compactBoundary = end.toISOString().replace(/[-:]/g, '').replace('.000', '');
   return { exportId: `openwa-7d-${compactBoundary}`, start, end };
+}
+
+/** The most recent Sunday midnight in India, bounding seven complete local calendar days. */
+function sundayAnalyticsWindow(now: Date): AnalyticsExportWindow {
+  const local = new Date(now.getTime() + INDIA_OFFSET_MS);
+  const midnight = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
+  return sevenDayWindowEndingAt(new Date(midnight - local.getUTCDay() * DAY_MS - INDIA_OFFSET_MS));
 }
 
 const ANALYTICS_SCHEMA = [
@@ -100,19 +110,19 @@ export interface TargetAudienceAnalytics extends TargetAudienceAnalyticsSummary 
 }
 
 /**
- * Exports one aggregate-only snapshot every 7 days. The first tick runs at boot and exports the
+ * Exports aggregate and message-wise snapshots every 7 days. The first tick runs at boot and exports the
  * preceding 7 completed UTC days unless an explicit start boundary is configured. Later windows
  * continue from the latest BigQuery window_end, so restarts do not reset the cadence. The
- * deterministic export_id and insertId make retries idempotent without exporting chat IDs, phone
- * numbers, WhatsApp group names/IDs, message bodies, or the former full analytics JSON. The
- * target_audience column identifies the normal-login Overall row, the API-session row, or one
- * saved audience name.
+ * optional Sunday schedule follows India time and uses the aggregate row as a completion marker.
+ * Deterministic export IDs make retries idempotent. The target_audience column identifies the
+ * normal-login Overall row, the API-session row, or one saved audience name.
  */
 @Injectable()
 export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BigQueryAnalyticsExportService.name);
   private timer?: NodeJS.Timeout;
   private running = false;
+  private stopped = false;
   private nextExportDueAt?: number;
 
   constructor(
@@ -129,12 +139,17 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     this.logger.log(
       `7-day BigQuery analytics export enabled for ${settings.projectId}.${settings.datasetId}.${settings.tableId}`,
     );
+    if (settings.sundayIst) {
+      void this.scheduleSundayExport();
+      return;
+    }
     void this.runScheduledExport();
     this.timer = setInterval(() => void this.runScheduledExport(), EXPORT_CHECK_INTERVAL_MS);
     this.timer.unref();
   }
 
   onModuleDestroy(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
   }
 
@@ -150,6 +165,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     const client = this.createClient(settings.projectId);
     await this.ensureDestination(client, settings);
     await this.ensureMessageDestination(client, settings);
+    if (settings.sundayIst) return this.publishSundayWindows(client, settings, now);
     if (settings.startAt) return this.publishConfiguredWindow(client, settings, now);
 
     const [existing] = await client.query({
@@ -179,6 +195,45 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
       `Exported 7-day analytics window ${window.start.toISOString()} to ${window.end.toISOString()} (${window.exportId})`,
     );
     return 'exported';
+  }
+
+  private async publishSundayWindows(
+    client: BigQuery,
+    settings: BigQueryExportSettings,
+    now: Date,
+  ): Promise<BigQueryExportResult> {
+    const latest = sundayAnalyticsWindow(now);
+    const [existing] = await client.query({
+      query: `SELECT window_end FROM \`${settings.datasetId}.${settings.tableId}\`
+              WHERE target_audience = @overall AND window_days = 7
+                AND window_end <= TIMESTAMP(@latest_end)
+                AND EXTRACT(DAYOFWEEK FROM DATETIME(window_end, 'Asia/Kolkata')) = 1
+                AND TIME(DATETIME(window_end, 'Asia/Kolkata')) = TIME '00:00:00'
+              ORDER BY window_end DESC LIMIT 1`,
+      params: { overall: OVERALL_TARGET_AUDIENCE, latest_end: latest.end.toISOString() },
+      location: settings.location,
+    });
+    const firstEnd = existing.length ? this.readWindowEnd(existing[0]).getTime() + SEVEN_DAYS_MS : latest.end.getTime();
+    for (let end = firstEnd; end <= latest.end.getTime(); end += SEVEN_DAYS_MS) {
+      const window = sevenDayWindowEndingAt(new Date(end));
+      const snapshot = await this.loadWindowAnalytics(settings, window.start, window.end);
+      // Publish the aggregate checkpoint only after the companion table succeeds. If either
+      // write fails, the next attempt repeats the same window with the same export IDs.
+      await this.upsertIndividualMessages(client, settings, window, snapshot.messages, snapshot.apiMessages, now);
+      await this.upsertWindow(client, settings, window, snapshot.normal, snapshot.api, snapshot.targetAudience, now);
+      this.logger.log(`Finalized Sunday BigQuery window ${window.start.toISOString()} to ${window.end.toISOString()}`);
+    }
+    this.nextExportDueAt = latest.end.getTime() + SEVEN_DAYS_MS;
+    this.logger.log(`Next Sunday BigQuery export due at ${new Date(this.nextExportDueAt).toISOString()}`);
+    return firstEnd <= latest.end.getTime() ? 'exported' : 'already-exported';
+  }
+
+  private async scheduleSundayExport(): Promise<void> {
+    await this.runScheduledExport();
+    if (this.stopped) return;
+    const dueIn = (this.nextExportDueAt ?? 0) - Date.now();
+    this.timer = setTimeout(() => void this.scheduleSundayExport(), dueIn > 0 ? dueIn : EXPORT_CHECK_INTERVAL_MS);
+    this.timer.unref();
   }
 
   /**
@@ -245,6 +300,7 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
       tableId: this.configService.get<string>('stats.bigQueryExport.tableId', 'message_analytics_15d'),
       messageTableId: '',
       location: this.configService.get<string>('stats.bigQueryExport.location', 'US'),
+      sundayIst: this.configService.get<boolean>('stats.bigQueryExport.sundayIst', false),
       startAt: startAtRaw ? new Date(startAtRaw) : undefined,
       normalSessionIds: this.parseSessionIds(
         this.configService.get<string>('stats.bigQueryExport.normalSessionIds', ''),
@@ -258,6 +314,11 @@ export class BigQueryAnalyticsExportService implements OnModuleInit, OnModuleDes
     if (!settings.projectId) throw new Error('BIGQUERY_PROJECT_ID is required when BigQuery export is enabled');
     if (settings.startAt && !Number.isFinite(settings.startAt.getTime())) {
       throw new Error('BIGQUERY_ANALYTICS_EXPORT_START_AT must be a valid ISO-8601 timestamp');
+    }
+    if (settings.sundayIst && settings.startAt) {
+      throw new Error(
+        'BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST cannot be combined with BIGQUERY_ANALYTICS_EXPORT_START_AT',
+      );
     }
     if (settings.normalSessionIds.length > 0 !== settings.apiSessionIds.length > 0) {
       throw new Error(

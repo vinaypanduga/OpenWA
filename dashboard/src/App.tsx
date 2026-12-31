@@ -57,6 +57,8 @@ function AppContent() {
   const [authRestoreComplete, setAuthRestoreComplete] = useState(!!savedKey);
   const [, setApiKey] = useState(savedKey || '');
   const { setRole, role } = useRole();
+  const isProgram = role === 'program';
+  const canManageCampaigns = role === 'admin' || isProgram;
 
   const handleLogin = (key: string, validatedRole?: string) => {
     setApiKey(key);
@@ -192,16 +194,16 @@ function AppContent() {
         <Routes>
           <Route path="/" element={<Layout onLogout={handleLogout} userRole={role} />}>
             <Route index element={<Dashboard />} />
-            <Route path="sessions" element={<Sessions />} />
+            {!isProgram && <Route path="sessions" element={<Sessions />} />}
             <Route path="chats" element={<Chats />} />
             {/* <Route path="webhooks" element={<Webhooks />} /> */}
-            <Route path="templates" element={<Templates />} />
-            {role === 'admin' && <Route path="custom-groups" element={<CustomGroups />} />}
-            {role === 'admin' && <Route path="scheduled-messages" element={<ScheduledMessages />} />}
+            {!isProgram && <Route path="templates" element={<Templates />} />}
+            {canManageCampaigns && <Route path="custom-groups" element={<CustomGroups />} />}
+            {canManageCampaigns && <Route path="scheduled-messages" element={<ScheduledMessages />} />}
             {role === 'admin' && <Route path="api-keys" element={<ApiKeys />} />}
             {role === 'operator' && <Route path="api-documentation" element={<ApiDocumentation />} />}
-            <Route path="logs" element={<Logs />} />
-            {role === 'admin' && <Route path="message-tester" element={<MessageTester />} />}
+            {!isProgram && <Route path="logs" element={<Logs />} />}
+            {canManageCampaigns && <Route path="message-tester" element={<MessageTester />} />}
             {/* {role === 'admin' && <Route path="infrastructure" element={<Infrastructure />} />} */}
             {/* {role === 'admin' && <Route path="plugins" element={<Plugins />} />} */}
             <Route path="*" element={<Navigate to="/" replace />} />

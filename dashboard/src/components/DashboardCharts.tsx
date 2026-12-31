@@ -19,7 +19,6 @@ import {
   CheckCheck,
   ChevronDown,
   Download,
-  Eye,
   Layers3,
   MessageSquare,
   Minus,
@@ -264,6 +263,7 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
     ? groupBreakdown.filter(group => selectedGroupIdSet.has(group.groupId)).length
     : groupBreakdown.length;
   const summary = data?.summary;
+  const sentPeople = summary?.sentRecipients ?? summary?.recordedSentRecipients;
   const deliveredPeopleHelp = t('dashboard.tooltips.deliveredPeople', {
     defaultValue:
       'The delivery count from each selected group is added together. Within one group, each person is counted once even after receiving several messages. A person in multiple groups counts once in each group. A read also proves delivery. WhatsApp receipts are best-effort and can be unavailable because of privacy settings or missing history.',
@@ -519,16 +519,15 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
                     <WidgetTooltip
                       text={t('analytics.sentPeopleHelp', {
                         defaultValue:
-                          'Adds the intended recipients for each send, excluding the sender. Repeat sends count again. A + means some group sizes were not recorded.',
+                          'Adds the intended recipients for each send, excluding the sender. Repeat sends count again. When some group sizes are missing, the subtotal includes only sends with a known recipient count.',
                       })}
                       label="About sent people"
                     />
                   </span>
                   <strong>
-                    {summary?.sentRecipients == null ||
-                    (!summary.sentRecipients && !!summary.unknownSentAudienceMessages)
-                      ? '—'
-                      : `${summary.sentRecipients.toLocaleString()}${summary.unknownSentAudienceMessages ? '+' : ''}`}
+                    {sentPeople == null
+                      ? t('analytics.sentPeopleUnavailable', { defaultValue: 'Unavailable' })
+                      : sentPeople.toLocaleString()}
                   </strong>
                 </div>
                 <div>
@@ -554,12 +553,6 @@ export function DashboardCharts({ sessions = [] }: DashboardChartsProps) {
                   </strong>
                 </div>
               </div>
-              <p>
-                <Eye size={14} aria-hidden="true" />
-                {t('analytics.readRateExplanation', {
-                  defaultValue: 'Read rate is the summed group read counts ÷ the summed group delivery counts.',
-                })}
-              </p>
             </div>
             <div className="sent-message-reactions">
               <div className="sent-message-reactions-heading">

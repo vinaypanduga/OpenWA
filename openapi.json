@@ -8086,6 +8086,36 @@
         "tags": [
           "statistics"
         ]
+      },
+      "post": {
+        "operationId": "StatsController_getSelectedGroupMessageStats",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatsGroupSelectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message statistics for the selected groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageStatsResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get message statistics for a group selection",
+        "tags": [
+          "statistics"
+        ]
       }
     },
     "/api/stats/messages/export": {
@@ -8145,6 +8175,29 @@
           }
         },
         "summary": "Get daily outgoing message analytics for dashboard export",
+        "tags": [
+          "statistics"
+        ]
+      },
+      "post": {
+        "operationId": "StatsController_exportSelectedGroupMessageAnalytics",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatsGroupSelectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message-wise analytics for the selected groups."
+          }
+        },
+        "summary": "Get daily outgoing message analytics for a group selection",
         "tags": [
           "statistics"
         ]
@@ -10807,7 +10860,8 @@
             "enum": [
               "admin",
               "operator",
-              "viewer"
+              "viewer",
+              "program"
             ]
           }
         },
@@ -10829,7 +10883,8 @@
             "enum": [
               "admin",
               "operator",
-              "viewer"
+              "viewer",
+              "program"
             ],
             "description": "The key's role; present only when valid."
           }
@@ -16972,6 +17027,23 @@
             "description": "Outgoing messages recorded during the period.",
             "example": 120
           },
+          "sentRecipients": {
+            "type": "number",
+            "description": "Exact intended recipients across successful sends, or null when an audience size is unknown.",
+            "nullable": true,
+            "example": 320
+          },
+          "recordedSentRecipients": {
+            "type": "number",
+            "description": "Exact recipient subtotal for sends with known audience sizes, or null when none are known.",
+            "nullable": true,
+            "example": 120
+          },
+          "unknownSentAudienceMessages": {
+            "type": "number",
+            "description": "Successful sends without a recorded audience size.",
+            "example": 2
+          },
           "received": {
             "type": "number",
             "description": "Incoming messages recorded during the period.",
@@ -17280,6 +17352,34 @@
           "bySession",
           "topChats",
           "groupBreakdown"
+        ]
+      },
+      "StatsGroupSelectionDto": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Time window for the returned series.",
+            "enum": [
+              "24h",
+              "3d",
+              "7d",
+              "30d"
+            ],
+            "default": "24h"
+          },
+          "groupIds": {
+            "description": "WhatsApp group IDs to include in the analytics.",
+            "minItems": 1,
+            "maxItems": 5000,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "groupIds"
         ]
       },
       "SessionStatsSessionDto": {

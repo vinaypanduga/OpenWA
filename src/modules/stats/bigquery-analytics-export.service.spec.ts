@@ -403,6 +403,66 @@ describe('BigQueryAnalyticsExportService', () => {
     expect(stats.getMessageStatsForRange).not.toHaveBeenCalled();
   });
 
+  it('publishes both tables at Sunday midnight in India and retries a failed message export before checkpointing', async () => {
+    const stats = {
+      getMessageStatsForRange: jest.fn().mockResolvedValue(analytics),
+      getTargetAudienceStatsForRange: jest.fn().mockResolvedValue(targetAudienceStats),
+      getIndividualMessageAnalyticsForRange: jest.fn().mockResolvedValue([
+        {
+          messageType: 'text',
+          messageText: 'Test fixture',
+          messageDate: '2026-12-23',
+          firstSentAt: '2026-12-23T12:00:00Z',
+          lastSentAt: '2026-12-23T12:00:00Z',
+          sentAt: '2026-12-23T12:00:00Z',
+          sentMemberCount: 3,
+          replyCount: 0,
+          sentCount: 1,
+          deliveredCount: 2,
+          readCount: 1,
+          reactionCount: 0,
+          reactionBreakdown: [],
+          pollOptionVotes: [],
+          pollMemberCount: 0,
+        },
+      ]),
+    };
+    const priorSunday = '2026-12-19T18:30:00.000Z';
+    const currentSunday = '2026-12-26T18:30:00.000Z';
+    const { client } = makeBigQuery([{ window_end: priorSunday }]);
+    let failMessageMerge = true;
+    client.query.mockImplementation(async ({ query }) => {
+      if (query.includes('MERGE `openwa_analytics.message_analytics_7d_messages`') && failMessageMerge) {
+        failMessageMerge = false;
+        throw new Error('message table unavailable');
+      }
+      return [[{ window_end: priorSunday }]];
+    });
+    const service = new BigQueryAnalyticsExportService(
+      stats as unknown as StatsService,
+      makeConfig({ ...enabledConfig, 'stats.bigQueryExport.sundayIst': true }) as never,
+      jest.fn().mockReturnValue(client),
+      makeCustomGroupRepository() as never,
+    );
+    const mergeCalls = () =>
+      client.query.mock.calls.map(([request]) => request).filter(request => request.query.includes('MERGE'));
+
+    await expect(service.exportDueWindow(new Date('2026-12-26T18:29:59Z'))).resolves.toBe('already-exported');
+    expect(stats.getMessageStatsForRange).not.toHaveBeenCalled();
+
+    await expect(service.exportDueWindow(new Date(currentSunday))).rejects.toThrow('message table unavailable');
+    expect(mergeCalls()).toHaveLength(1);
+    await expect(service.exportDueWindow(new Date('2026-12-26T19:30:00Z'))).resolves.toBe('exported');
+    expect(stats.getMessageStatsForRange).toHaveBeenCalledTimes(2);
+    expect(stats.getMessageStatsForRange).toHaveBeenLastCalledWith(new Date(priorSunday), new Date(currentSunday));
+    const writes = mergeCalls();
+    expect(writes[1].query).toContain('MERGE `openwa_analytics.message_analytics_7d_messages`');
+    expect(writes[2].query).toContain('MERGE `openwa_analytics.message_analytics_7d`');
+    expect(writes[1].params?.window_end).toBe(writes[2].params?.window_end);
+    await expect(service.exportDueWindow(new Date('2026-12-30T00:00:00Z'))).resolves.toBe('already-exported');
+    expect(mergeCalls()).toHaveLength(3);
+  });
+
   it('adds target_audience to an existing destination table', async () => {
     const stats = { getMessageStatsForRange: jest.fn() };
     const { client, table } = makeBigQuery([

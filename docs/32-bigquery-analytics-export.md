@@ -59,6 +59,11 @@ GOOGLE_APPLICATION_CREDENTIALS=/app/data/bigquery-service-account.json
 prevents historical backfill and establishes the first 7-day window. No partial row is written.
 The exporter inserts the window only after its complete seven-day period has elapsed.
 
+For a Sunday schedule, set `BIGQUERY_ANALYTICS_EXPORT_SUNDAY_IST=true` and leave
+`BIGQUERY_ANALYTICS_EXPORT_START_AT` unset. Each window ends at Sunday 00:00 India Standard Time.
+Both tables receive the preceding seven days. The first run exports the latest completed Sunday
+window, and future restarts resume from the last completed Sunday export.
+
 Set both session lists to separate dashboard activity from external API activity. `Overall` contains
 only the sessions in `BIGQUERY_NORMAL_SESSION_IDS`, while `API` contains only the sessions in
 `BIGQUERY_API_SESSION_IDS`. Multiple UUIDs are comma-separated. When these values are omitted, they
@@ -67,7 +72,7 @@ The two lists must both be present and cannot overlap. API sessions produce only
 they are excluded from `Overall` and saved-audience rows. `Overall` and saved audiences are emitted
 once from the normal-login scope.
 
-When upgrading from the former 15-day exporter, keep `BIGQUERY_TABLE_ID` pointed at the existing
+When keeping the rolling schedule after upgrading from the former 15-day exporter, keep `BIGQUERY_TABLE_ID` pointed at the existing
 table. Historical rows keep `window_days = 15`; the next row starts at the latest existing
 `window_end`, covers seven days, and records `window_days = 7`. This preserves a continuous,
 non-overlapping timeline without rewriting historical data. Use a new table name only when you

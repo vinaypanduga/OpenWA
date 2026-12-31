@@ -28,6 +28,7 @@ export class DashboardSessionService {
       if (email?.trim() && password) versions.add(dashboardCredentialVersion(email, password));
     };
     add(process.env.DASHBOARD_SECONDARY_LOGIN_EMAIL, process.env.DASHBOARD_SECONDARY_LOGIN_PASSWORD);
+    add(process.env.DASHBOARD_PROGRAM_LOGIN_EMAIL, process.env.DASHBOARD_PROGRAM_LOGIN_PASSWORD);
     return versions;
   }
 

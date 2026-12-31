@@ -66,7 +66,8 @@ export interface TimeSeriesPoint {
 
 export interface MessageAnalyticsSummary {
   sent: number;
-  sentRecipients?: number;
+  sentRecipients?: number | null;
+  recordedSentRecipients?: number | null;
   unknownSentAudienceMessages?: number;
   received: number;
   interactions: number;
@@ -710,7 +711,7 @@ export class StatsService {
       summaryQuery.andWhere('m.sessionId IN (:...summarySessionIds)', { summarySessionIds: sessionIds });
     const summaryRaw = await summaryQuery.getRawOne<{
       sent: string;
-      sentRecipients: string;
+      sentRecipients: string | number | null;
       unknownSentAudienceMessages: string;
       received: string;
       interactions: string;
@@ -732,10 +733,13 @@ export class StatsService {
       groupIds.length ? groupIds.map(groupId => receiptAudienceByChat.get(groupId)) : receiptAudienceByChat.values(),
     );
 
+    const unknownSentAudienceMessages = Number(summaryRaw?.unknownSentAudienceMessages ?? 0);
+    const recordedSentRecipients = summaryRaw?.sentRecipients == null ? null : Number(summaryRaw.sentRecipients);
     const summary: MessageAnalyticsSummary = {
       sent: parseInt(summaryRaw?.sent || '0'),
-      sentRecipients: Number(summaryRaw?.sentRecipients ?? 0),
-      unknownSentAudienceMessages: Number(summaryRaw?.unknownSentAudienceMessages ?? 0),
+      sentRecipients: unknownSentAudienceMessages > 0 ? null : (recordedSentRecipients ?? 0),
+      recordedSentRecipients,
+      unknownSentAudienceMessages,
       received: parseInt(summaryRaw?.received || '0'),
       interactions: parseInt(summaryRaw?.interactions || '0'),
       deliveredRecipients: summaryReceiptTotals.delivered,

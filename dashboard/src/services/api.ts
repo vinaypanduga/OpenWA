@@ -1481,10 +1481,9 @@ export interface MessageAnalyticsExportRow {
   pollMemberCount: number | null;
 }
 
-function statsMessageParams(period: StatsPeriod, groupIds: readonly string[]): string {
-  const params = new URLSearchParams({ period });
-  for (const groupId of [...new Set(groupIds)].sort()) params.append('groupIds', groupId);
-  return params.toString();
+function requestMessageAnalytics<T>(endpoint: string, period: StatsPeriod, groupIds: readonly string[]): Promise<T> {
+  if (!groupIds.length) return request<T>(`${endpoint}?${new URLSearchParams({ period })}`);
+  return request<T>(endpoint, { method: 'POST', body: JSON.stringify({ period, groupIds: [...new Set(groupIds)] }) });
 }
 
 export interface OverviewStats {
@@ -1501,7 +1500,8 @@ export interface MessageTimeSeriesPoint {
 export interface MessageStats {
   summary: {
     sent: number;
-    sentRecipients?: number;
+    sentRecipients?: number | null;
+    recordedSentRecipients?: number | null;
     unknownSentAudienceMessages?: number;
     received: number;
     interactions: number;
@@ -1545,7 +1545,7 @@ export interface MessageStats {
 export const statsApi = {
   getOverview: () => request<OverviewStats>('/stats/overview'),
   getMessages: (period: StatsPeriod, groupIds: readonly string[] = []) =>
-    request<MessageStats>(`/stats/messages?${statsMessageParams(period, groupIds)}`),
+    requestMessageAnalytics<MessageStats>('/stats/messages', period, groupIds),
   exportMessages: (period: StatsPeriod, groupIds: readonly string[] = []) =>
-    request<MessageAnalyticsExportRow[]>(`/stats/messages/export?${statsMessageParams(period, groupIds)}`),
+    requestMessageAnalytics<MessageAnalyticsExportRow[]>('/stats/messages/export', period, groupIds),
 };

@@ -142,13 +142,17 @@ describe('StatsService time-series + hourly activity on SQLite (end-to-end regre
     await seedMessage({ chatId: 'first@g.us', metadata: { sentMemberCount: 30 } });
     await seedMessage({ chatId: 'first@g.us', metadata: { sentMemberCount: 30 } });
     await seedMessage({ chatId: 'second@g.us', metadata: { sentMemberCount: 40 } });
-    await seedMessage({ chatId: 'unknown@g.us' });
+    await seedMessage({ chatId: 'unknown@g.us', deliveryCount: 10, readCount: 7 });
+    await seedMessage({ chatId: 'unknown@g.us', deliveryCount: 5, readCount: 6 });
+    await seedMessage({ chatId: 'no-receipts@g.us' });
     await seedMessage({ chatId: '123@c.us' });
     await seedMessage({ chatId: 'first@g.us', status: MessageStatus.FAILED, metadata: { sentMemberCount: 30 } });
     const { summary } = await service.getMessageStats('24h');
-    expect(summary).toMatchObject({ sentRecipients: 101, unknownSentAudienceMessages: 1 });
+    expect(summary).toMatchObject({ sentRecipients: null, recordedSentRecipients: 101, unknownSentAudienceMessages: 3 });
     const scoped = await service.getMessageStats('24h', ['first@g.us'], ['s1']);
     expect(scoped.summary).toMatchObject({ sentRecipients: 60, unknownSentAudienceMessages: 0 });
+    const missing = await service.getMessageStats('24h', ['unknown@g.us']);
+    expect(missing.summary).toMatchObject({ sentRecipients: null, recordedSentRecipients: null });
   });
 
   it('aggregates duplicate outgoing message content without returning group identifiers', async () => {

@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { AuthService } from '../auth.service';
 import { ApiKeyRole } from '../entities/api-key.entity';
+import { PROGRAM_DASHBOARD_KEY_PREFIX, isProgramDashboardRoute } from '../program-dashboard-access';
 import { REQUIRED_ROLE_KEY, PUBLIC_KEY, SESSION_SCOPED_KEY, UNSCOPED_KEY } from '../decorators/auth.decorators';
 import { resolveClientIp } from '../../../common/utils/ip';
 import { setRequestActor } from '../../../common/services/request-context';
@@ -87,6 +88,13 @@ export class ApiKeyGuard implements CanActivate {
     // an IP alone — behind NAT or a proxy without TRUSTED_PROXIES that IP is common to every tenant,
     // so the operator could see that a key had been denied but not which one to revoke.
     setRequestActor({ apiKeyId: apiKey.id, apiKeyName: apiKey.name, ipAddress: clientIp });
+
+    if (
+      apiKey.keyPrefix === PROGRAM_DASHBOARD_KEY_PREFIX &&
+      !isProgramDashboardRoute(request.method, request.route?.path)
+    ) {
+      throw new ForbiddenException('This route is unavailable to the program dashboard');
+    }
 
     if (requiredRole && !this.authService.hasPermission(apiKey, requiredRole)) {
       throw new ForbiddenException(`Insufficient permissions. Required: ${requiredRole}`);

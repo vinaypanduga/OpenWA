@@ -1,6 +1,6 @@
 import { SessionStatsController, StatsController } from './stats.controller';
 import { ApiKeyRole } from '../auth/entities/api-key.entity';
-import { StatsQueryDto } from './dto/stats-query.dto';
+import { StatsGroupSelectionDto, StatsQueryDto } from './dto/stats-query.dto';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { GroupAnalyticsRequestDto } from './dto/group-analytics.dto';
@@ -51,6 +51,22 @@ describe('StatsController access control', () => {
     } as never);
 
     expect(getMessageStats).toHaveBeenCalledWith('24h', undefined, ['api-session']);
+  });
+
+  it('accepts the full group collection for analytics and export with the login session scope', async () => {
+    const getMessageStats = jest.fn();
+    const getIndividualMessageAnalytics = jest.fn();
+    const controller = new StatsController({ getMessageStats, getIndividualMessageAnalytics } as never);
+    const groupIds = Array.from({ length: 364 }, (_, i) => `${i}@g.us`);
+    const selection = plainToInstance(StatsGroupSelectionDto, { groupIds, period: '7d' });
+    const key = { role: ApiKeyRole.OPERATOR, allowedSessions: ['api-session'] } as never;
+
+    expect(await validate(selection)).toHaveLength(0);
+    await controller.getSelectedGroupMessageStats(selection, key);
+    await controller.exportSelectedGroupMessageAnalytics(selection, key);
+
+    expect(getMessageStats).toHaveBeenCalledWith('7d', groupIds, ['api-session']);
+    expect(getIndividualMessageAnalytics).toHaveBeenCalledWith('7d', ['api-session'], groupIds);
   });
 
   it('rejects an unscoped non-admin instead of exposing installation-wide analytics', async () => {

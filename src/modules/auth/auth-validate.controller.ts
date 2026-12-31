@@ -5,6 +5,7 @@ import { CurrentApiKey, Public } from './decorators/auth.decorators';
 import { ApiKey } from './entities/api-key.entity';
 import { DashboardLoginDto, DashboardLoginResponseDto, ValidateApiKeyResponseDto } from './dto';
 import { AuthService } from './auth.service';
+import { dashboardRole } from './program-dashboard-access';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -112,6 +113,6 @@ export class AuthValidateController {
     if (!apiKey) {
       return { valid: false };
     }
-    return { valid: true, role: apiKey.role };
+    return { valid: true, role: dashboardRole(apiKey) };
   }
 }
